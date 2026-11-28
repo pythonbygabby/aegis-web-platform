@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { redis, getJSON, setJSON } from '@/lib/redis';
 
 const DEFAULT_SELECTED = ["EURUSD", "GBPUSD", "USDJPY", "XAUUSD"];
 
@@ -12,72 +13,146 @@ const ALL_SYMBOLS = [
 
 const API_SECRET = process.env.AEGIS_SECRET_TOKEN || "aegis-private-mobile-key-2026";
 
-// Multi-tenant in-memory store (use Redis in production)
-const telemetryStore: Record<string, {
-  telemetry: {
-    account_id: string;
-    owner_name: string;
-    balance: number;
-    equity: number;
-    open_pnl: number;
-    open_positions: number;
-    win_rate: number;
-    profit_factor: number;
-    daily_drawdown: number;
-    consecutive_losses: number;
-    holiday_alert: string;
-    is_running: boolean;
-    active_mode: string;
-    pending_command: null | { action: "START" | "STOP" | "SET_MODE"; mode?: string; id: number; createdAt: number; acknowledged: boolean };
-    active_symbols: string[];
-    available_symbols: string[];
-    equity_history: { time: string; equity: number }[];
-    recent_signals: any[];
-    last_updated: string;
-    user_pin: string;
-  };
-  pendingCommands: Array<{
-    action: "START" | "STOP" | "SET_MODE";
-    mode?: string;
-    id: number;
-    createdAt: number;
-    acknowledged: boolean;
-  }>;
+// Redis key prefixes
+const ACCOUNT_KEY_PREFIX = 'account:';
+const COMMANDS_KEY_PREFIX = 'commands:';
+const COUNTER_KEY_PREFIX = 'counter:';
+
+// Type definitions
+interface Telemetry {
+  account_id: string;
+  owner_name: string;
+  balance: number;
+  equity: number;
+  open_pnl: number;
+  open_positions: number;
+  win_rate: number;
+  profit_factor: number;
+  daily_drawdown: number;
+  consecutive_losses: number;
+  holiday_alert: string;
+  is_running: boolean;
+  active_mode: string;
+  pending_command: null | { action: "START" | "STOP" | "SET_MODE"; mode?: string; id: number; createdAt: number; acknowledged: boolean };
+  active_symbols: string[];
+  available_symbols: string[];
+  equity_history: { time: string; equity: number }[];
+  recent_signals: any[];
+  last_updated: string;
+  user_pin: string;
+}
+
+interface PendingCommand {
+  action: "START" | "STOP" | "SET_MODE";
+  mode?: string;
+  id: number;
+  createdAt: number;
+  acknowledged: boolean;
+}
+
+interface AccountData {
+  telemetry: Telemetry;
+  pendingCommands: PendingCommand[];
   commandIdCounter: number;
   userPin: string;
-}> = {};
+}
 
-function getAccountDataOrCreate(accountId: string) {
-  if (!telemetryStore[accountId]) {
-    telemetryStore[accountId] = {
-      telemetry: {
-        account_id: accountId,
-        owner_name: "Active Trader",
-        balance: 0.0,
-        equity: 0.0,
-        open_pnl: 0.0,
-        open_positions: 0,
-        win_rate: 0.0,
-        profit_factor: 0.0,
-        daily_drawdown: 0.0,
-        consecutive_losses: 0,
-        holiday_alert: "",
-        is_running: false,
-        active_mode: "SCALP",
-        pending_command: null,
-        active_symbols: DEFAULT_SELECTED,
-        available_symbols: ALL_SYMBOLS,
-        equity_history: [],
-        recent_signals: [],
-        last_updated: new Date().toISOString(),
-        user_pin: "",
-      },
-      pendingCommands: [],
-      commandIdCounter: 0,
-      userPin: "",
+// Default telemetry structure
+function createDefaultTelemetry(accountId: string): Telemetry {
+  return {
+    account_id: accountId,
+    owner_name: "Active Trader",
+    balance: 0.0,
+    equity: 0.0,
+    open_pnl: 0.0,
+    open_positions: 0,
+    win_rate: 0.0,
+    profit_factor: 0.0,
+    daily_drawdown: 0.0,
+    consecutive_losses: 0,
+    holiday_alert: "",
+    is_running: false,
+    active_mode: "SCALP",
+    pending_command: null,
+    active_symbols: DEFAULT_SELECTED,
+    available_symbols: ALL_SYMBOLS,
+    equity_history: [],
+    recent_signals: [],
+    last_updated: new Date().toISOString(),
+    user_pin: "",
+  };
+}
+
+// Get or create account data from Redis
+async function getAccountDataOrCreate(accountId: string): Promise<AccountData> {
+  const key = `${ACCOUNT_KEY_PREFIX}${accountId}`;
+  const existing = await getJSON<AccountData>(key);
+
+  if (existing) {
+    // Ensure all required fields exist (for backward compatibility)
+    const defaults = createDefaultTelemetry(accountId);
+    return {
+      telemetry: { ...defaults, ...existing.telemetry },
+      pendingCommands: existing.pendingCommands || [],
+      commandIdCounter: existing.commandIdCounter || 0,
+      userPin: existing.userPin || "",
     };
   }
-  return telemetryStore[accountId];
+
+  // Create new account data
+  const newData: AccountData = {
+    telemetry: createDefaultTelemetry(accountId),
+    pendingCommands: [],
+    commandIdCounter: 0,
+    userPin: "",
+  };
+
+  await setJSON(key, newData);
+  return newData;
+}
+
+// Save account data to Redis
+async function saveAccountData(accountId: string, data: any) {
+  const key = `${ACCOUNT_KEY_PREFIX}${accountId}`;
+  await setJSON(key, data);
+}
+
+interface PendingCommand {
+  action: "START" | "STOP" | "SET_MODE";
+  mode?: string;
+  id: number;
+  createdAt: number;
+  acknowledged: boolean;
+}
+
+async function getPendingCommand(accountId: string): Promise<PendingCommand | null> {
+  const account = await getAccountDataOrCreate(accountId);
+  return account.pendingCommands.find(c => !c.acknowledged) || null;
+}
+
+async function addCommand(accountId: string, action: "START" | "STOP" | "SET_MODE", mode?: string): Promise<PendingCommand> {
+  const account = await getAccountDataOrCreate(accountId);
+  const command: PendingCommand = {
+    action,
+    mode,
+    id: ++account.commandIdCounter,
+    createdAt: Date.now(),
+    acknowledged: false
+  };
+  account.pendingCommands.push(command);
+  await saveAccountData(accountId, account);
+  return command;
+}
+
+async function acknowledgeCommand(accountId: string, commandId: number): Promise<boolean> {
+  const account = await getAccountDataOrCreate(accountId);
+  const cmd = account.pendingCommands.find(c => c.id === commandId);
+  if (cmd && !cmd.acknowledged) {
+    cmd.acknowledged = true;
+    await saveAccountData(accountId, account);
+    return true;
+  }
+  return false;
 }
 
 function isAuthorized(request: Request): { authorized: boolean; accountId?: string; error?: string } {
@@ -102,44 +177,6 @@ function isAuthorized(request: Request): { authorized: boolean; accountId?: stri
   return { authorized: true, accountId: token };
 }
 
-interface PendingCommand {
-  action: "START" | "STOP" | "SET_MODE";
-  mode?: string;
-  id: number;
-  createdAt: number;
-  acknowledged: boolean;
-}
-
-function getPendingCommand(accountId: string): PendingCommand | null {
-  const account = telemetryStore[accountId];
-  if (!account) return null;
-  return account.pendingCommands.find(c => !c.acknowledged) || null;
-}
-
-function addCommand(accountId: string, action: "START" | "STOP" | "SET_MODE", mode?: string): PendingCommand {
-  const account = getAccountDataOrCreate(accountId);
-  const command: PendingCommand = {
-    action,
-    mode,
-    id: ++account.commandIdCounter,
-    createdAt: Date.now(),
-    acknowledged: false
-  };
-  account.pendingCommands.push(command);
-  return command;
-}
-
-function acknowledgeCommand(accountId: string, commandId: number): boolean {
-  const account = telemetryStore[accountId];
-  if (!account) return false;
-  const cmd = account.pendingCommands.find(c => c.id === commandId);
-  if (cmd && !cmd.acknowledged) {
-    cmd.acknowledged = true;
-    return true;
-  }
-  return false;
-}
-
 export async function POST(request: NextRequest) {
   const auth = isAuthorized(request);
   if (!auth.authorized) {
@@ -153,12 +190,13 @@ export async function POST(request: NextRequest) {
 
     // 1. Phone UI sent a remote control command (START, STOP, SET_MODE)
     if (data.remote_command) {
-      const command = addCommand(accountId, data.remote_command.action, data.remote_command.mode);
+      const command = await addCommand(accountId, data.remote_command.action, data.remote_command.mode);
 
       // Update active mode immediately if SET_MODE
-      const account = getAccountDataOrCreate(accountId);
+      const account = await getAccountDataOrCreate(accountId);
       if (data.remote_command.mode) {
         account.telemetry.active_mode = data.remote_command.mode;
+        await saveAccountData(accountId, account);
       }
 
       return NextResponse.json({
@@ -173,14 +211,14 @@ export async function POST(request: NextRequest) {
 
     // 2. Python bot acknowledged and executed the remote command
     if (data.ack_command_id && typeof data.ack_command_id === 'number') {
-      if (acknowledgeCommand(accountId, data.ack_command_id)) {
+      if (await acknowledgeCommand(accountId, data.ack_command_id)) {
         return NextResponse.json({ success: true, acknowledged: true });
       }
     }
 
     // 3. Handle Python bot heartbeat with account_id and user_pin
     if (data.account_id && data.user_pin) {
-      const account = getAccountDataOrCreate(data.account_id);
+      const account = await getAccountDataOrCreate(data.account_id);
 
       // Verify PIN matches
       if (account.userPin && account.userPin !== data.user_pin) {
@@ -192,7 +230,9 @@ export async function POST(request: NextRequest) {
       account.telemetry.user_pin = data.user_pin;
 
       // Return any pending command for this account
-      const pending = getPendingCommand(accountId);
+      const pending = await getPendingCommand(accountId);
+      await saveAccountData(data.account_id, account);
+
       return NextResponse.json({
         success: true,
         active_symbols: account.telemetry.active_symbols,
@@ -201,7 +241,7 @@ export async function POST(request: NextRequest) {
     }
 
     // 4. Handle telemetry data from Python bot (including user_updated_symbols)
-    const account = getAccountDataOrCreate(accountId);
+    const account = await getAccountDataOrCreate(accountId);
 
     // Only update active_symbols if user_updated_symbols is true (from phone/web UI)
     // Otherwise keep the current active_symbols (Python bot shouldn't override user selection)
@@ -232,7 +272,9 @@ export async function POST(request: NextRequest) {
     }
 
     // Return current pending command for the Python bot to poll
-    const pending = getPendingCommand(accountId);
+    const pending = await getPendingCommand(accountId);
+
+    await saveAccountData(accountId, account);
 
     return NextResponse.json({
       success: true,
@@ -251,7 +293,7 @@ export async function GET(request: NextRequest) {
   }
 
   const accountId = auth.accountId || "default";
-  const account = getAccountDataOrCreate(accountId);
+  const account = await getAccountDataOrCreate(accountId);
 
   // Verify PIN if provided in query params or headers
   const pinFromHeader = request.headers.get("x-user-pin");
@@ -267,7 +309,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ success: false, error: "Not connected" }, { status: 404 });
   }
 
-  const pending = getPendingCommand(accountId);
+  const pending = await getPendingCommand(accountId);
 
   return NextResponse.json({
     ...account.telemetry,
