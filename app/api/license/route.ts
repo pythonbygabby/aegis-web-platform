@@ -1,7 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { redis, getJSON, setJSON } from '@/lib/redis';
+import { getJSON, setJSON } from '@/lib/redis';
+import {
+  validateLicenseKey,
+  getLicenseByEmail,
+  getLicenseByReference,
+  provisionLicenseFromPaystack,
+  MASTER_ACCOUNT_ID,
+  normalizeEmail
+} from '@/lib/licenses';
 
-const MASTER_ACCOUNT_ID = '10012924517';
+const PAYSTACK_SECRET_KEY = process.env.PAYSTACK_SECRET_KEY;
 
 interface LicenseData {
   key: string;
@@ -11,20 +19,6 @@ interface LicenseData {
   createdAt: string;
   metadata: any;
   accountId?: string;
-}
-
-async function validateLicenseKey(key: string): Promise<{ valid: boolean; license?: LicenseData; error?: string }> {
-  const license = await getJSON<LicenseData>(`license:${key}`);
-
-  if (!license) {
-    return { valid: false, error: 'License key not found' };
-  }
-
-  if (license.status !== 'active') {
-    return { valid: false, error: 'License is inactive or expired' };
-  }
-
-  return { valid: true, license };
 }
 
 export async function GET(request: NextRequest) {
@@ -45,14 +39,15 @@ export async function GET(request: NextRequest) {
     });
   }
 
-  // If email is provided, return license for that email
+  // If email is provided, return license for that email (normalized)
   if (email) {
-    const emailData = await getJSON<{ key: string; tier: string; status: string }>(`email:${email}`);
-    if (!emailData?.key) {
+    const normalizedEmail = normalizeEmail(email);
+    const license = await getLicenseByEmail(normalizedEmail);
+    if (!license) {
       return NextResponse.json({ success: false, error: 'No license found for this email' }, { status: 404 });
     }
 
-    const result = await validateLicenseKey(emailData.key);
+    const result = await validateLicenseKey(license.key);
     if (!result.valid) {
       return NextResponse.json({ success: false, error: result.error }, { status: 404 });
     }
@@ -63,14 +58,70 @@ export async function GET(request: NextRequest) {
     });
   }
 
-  // If reference is provided, verify via Paystack (placeholder - would need actual Paystack API call)
+  // If reference is provided, verify via Paystack API
   if (reference) {
-    // In production, you would call Paystack's /transaction/verify/:reference endpoint
-    // For now, return a placeholder
-    return NextResponse.json({
-      success: false,
-      error: 'Reference verification requires Paystack API integration'
-    }, { status: 501 });
+    if (!process.env.PAYSTACK_SECRET_KEY) {
+      return NextResponse.json({
+        success: false,
+        error: 'Paystack integration not configured'
+      }, { status: 500 });
+    }
+
+    try {
+      // First check if reference was already processed (idempotency)
+      const existingByRef = await getLicenseByReference(reference);
+      if (existingByRef) {
+        console.log(`[LICENSE] Reference ${reference} already processed, returning existing license`);
+        return NextResponse.json({
+          success: true,
+          license: existingByRef
+        });
+      }
+
+      // Verify with Paystack API
+      const response = await fetch(`https://api.paystack.co/transaction/verify/${encodeURIComponent(reference)}`, {
+        method: 'GET',
+        headers: {
+          'Authorization': `Bearer ${process.env.PAYSTACK_SECRET_KEY}`,
+          'Content-Type': 'application/json',
+        },
+      });
+
+      if (!response.ok) {
+        const errorText = await response.text();
+        console.error(`[LICENSE] Paystack verification failed: ${response.status} - ${errorText}`);
+        return NextResponse.json({
+          success: false,
+          error: 'Failed to verify reference with Paystack'
+        }, { status: 502 });
+      }
+
+      const paystackData = await response.json();
+
+      if (!paystackData.status || paystackData.data?.status !== 'success') {
+        return NextResponse.json({
+          success: false,
+          error: 'Transaction not successful or not found'
+        }, { status: 404 });
+      }
+
+      // Provision license from Paystack data (handles idempotency)
+      const { license, created } = await provisionLicenseFromPaystack(paystackData.data);
+
+      console.log(`[LICENSE] License ${created ? 'created' : 'retrieved'} via reference: ${license.key}`);
+
+      return NextResponse.json({
+        success: true,
+        license,
+        created
+      });
+    } catch (err: any) {
+      console.error(`[LICENSE] Reference verification error: ${err.message}`);
+      return NextResponse.json({
+        success: false,
+        error: err.message || 'Reference verification failed'
+      }, { status: 500 });
+    }
   }
 
   return NextResponse.json({
