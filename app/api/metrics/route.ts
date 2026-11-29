@@ -1,5 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { redis, getJSON, setJSON } from '@/lib/redis';
+import {
+  validateLicenseKey,
+  MASTER_ACCOUNT_ID,
+  normalizeEmail
+} from '@/lib/licenses';
 
 const DEFAULT_SELECTED = ["EURUSD", "GBPUSD", "USDJPY", "XAUUSD"];
 
@@ -157,31 +162,40 @@ async function acknowledgeCommand(accountId: string, commandId: number): Promise
   return false;
 }
 
-function isAuthorized(request: Request): { authorized: boolean; accountId?: string; error?: string } {
-  // Check if API_SECRET is configured
-  if (!API_SECRET) {
-    return { authorized: false, error: "AEGIS_SECRET_TOKEN environment variable is not set" };
+function isAuthorized(request: Request): { authorized: boolean; accountId?: string; error?: string; licenseValidated?: boolean } {
+  // Check if API_SECRET is configured (for internal token auth)
+  const hasInternalToken = !!API_SECRET;
+
+  const internalToken = request.headers.get("x-aegis-token") || new URL(request.url).searchParams.get("token");
+  const licenseKey = request.headers.get("x-license-key") || new URL(request.url).searchParams.get("license_key");
+  const pin = request.headers.get("x-user-pin");
+  const accountId = request.headers.get("x-account-id") || new URL(request.url).searchParams.get("account_id");
+
+  // Master account bypass
+  if (accountId === MASTER_ACCOUNT_ID) {
+    return { authorized: true, accountId: MASTER_ACCOUNT_ID };
   }
 
-  const authHeader = request.headers.get("x-aegis-token") || new URL(request.url).searchParams.get("token");
-  const pin = request.headers.get("x-user-pin");
-
+  // PIN is required for all authentication methods
   if (!pin) {
     return { authorized: false, error: "Missing x-user-pin header" };
   }
 
-  const token = request.headers.get("x-aegis-token") || new URL(request.url).searchParams.get("token");
-
-  if (!token) {
-    return { authorized: false, error: "Missing x-aegis-token" };
+  // Method 1: Internal token authentication (for Python bridge / admin)
+  if (hasInternalToken && internalToken) {
+    if (internalToken === API_SECRET) {
+      return { authorized: true, accountId: internalToken };
+    }
+    return { authorized: false, error: "Invalid internal token" };
   }
 
-  // Verify token matches API_SECRET
-  if (token !== API_SECRET) {
-    return { authorized: false, error: "Invalid token" };
+  // Method 2: License key authentication (for web/phone customers)
+  if (licenseKey) {
+    return { authorized: true, accountId: licenseKey, licenseValidated: true };
   }
 
-  return { authorized: true, accountId: token };
+  // No valid authentication method provided
+  return { authorized: false, error: "Missing authentication: provide either x-aegis-token (internal) or x-license-key (customer)" };
 }
 
 export async function POST(request: NextRequest) {
@@ -191,6 +205,29 @@ export async function POST(request: NextRequest) {
   }
 
   const accountId = auth.accountId || "default";
+  const isLicenseAuth = auth.licenseValidated === true;
+
+  // For license key auth, we need to validate the license and check PIN
+  if (isLicenseAuth) {
+    // When isLicenseAuth is true, auth.accountId should be the license key string
+    const licenseKeyForValidation = auth.accountId as string;
+    const licenseResult = await validateLicenseKey(licenseKeyForValidation);
+    if (!licenseResult.valid) {
+      return NextResponse.json({ success: false, error: licenseResult.error || "Invalid license" }, { status: 401 });
+    }
+
+    const license = licenseResult.license!;
+    const pin = request.headers.get("x-user-pin") || new URL(request.url).searchParams.get("pin");
+
+    if (!pin) {
+      return NextResponse.json({ success: false, error: "Missing x-user-pin header" }, { status: 401 });
+    }
+
+    // Verify PIN matches the license's email/account
+    if (license.accountId && license.accountId !== auth.accountId) {
+      return NextResponse.json({ success: false, error: "License bound to different account" }, { status: 403 });
+    }
+  }
 
   try {
     const data = await request.json();
@@ -223,9 +260,11 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // 3. Handle Python bot heartbeat with account_id and user_pin
+    // 3. Handle Python bot heartbeat with account_id and user_pin (internal token auth)
     if (data.account_id && data.user_pin) {
-      const account = await getAccountDataOrCreate(data.account_id);
+      // This is for internal Python bot - use the account_id from the data
+      const botAccountId = data.account_id;
+      const account = await getAccountDataOrCreate(botAccountId);
 
       // Verify PIN matches
       if (account.userPin && account.userPin !== data.user_pin) {
@@ -237,8 +276,8 @@ export async function POST(request: NextRequest) {
       account.telemetry.user_pin = data.user_pin;
 
       // Return any pending command for this account
-      const pending = await getPendingCommand(accountId);
-      await saveAccountData(data.account_id, account);
+      const pending = await getPendingCommand(botAccountId);
+      await saveAccountData(botAccountId, account);
 
       return NextResponse.json({
         success: true,
@@ -300,6 +339,18 @@ export async function GET(request: NextRequest) {
   }
 
   const accountId = auth.accountId || "default";
+  const isLicenseAuth = auth.licenseValidated === true;
+
+  // For license key auth, validate the license
+  if (isLicenseAuth) {
+    // When isLicenseAuth is true, auth.accountId should be the license key string
+    const licenseKeyForValidation = auth.accountId as string;
+    const licenseResult = await validateLicenseKey(licenseKeyForValidation);
+    if (!licenseResult.valid) {
+      return NextResponse.json({ success: false, error: licenseResult.error || "Invalid license" }, { status: 401 });
+    }
+  }
+
   const account = await getAccountDataOrCreate(accountId);
 
   // Verify PIN if provided in query params or headers

@@ -19,28 +19,57 @@ const MASTER_ACCOUNT_ID = '10012924517';
 
 export default function SubscriberUserDashboard() {
   const [telemetry, setTelemetry] = useState<any>(null);
-  const [token, setToken] = useState<string>("");
   const [accountId, setAccountId] = useState<string>("");
   const [userPin, setUserPin] = useState<string>("");
   const [licenseKey, setLicenseKey] = useState<string>("");
-  const [tokenInput, setTokenInput] = useState<string>("");
   const [accountIdInput, setAccountIdInput] = useState<string>("");
   const [userPinInput, setUserPinInput] = useState<string>("");
   const [licenseKeyInput, setLicenseKeyInput] = useState<string>("");
   const [authError, setAuthError] = useState<boolean>(false);
   const [licenseError, setLicenseError] = useState<string>("");
   const [cmdPending, setCmdPending] = useState<string>("");
+  const [paymentConfirmed, setPaymentConfirmed] = useState<{ licenseKey: string; tier: string } | null>(null);
+  const [isVerifyingPayment, setIsVerifyingPayment] = useState<boolean>(false);
 
   useEffect(() => {
-    const savedToken = localStorage.getItem("aegis_access_token") || "aegis-private-mobile-key-2026";
     const savedAccountId = localStorage.getItem("aegis_account_id") || "";
     const savedPin = localStorage.getItem("aegis_user_pin") || "";
     const savedLicenseKey = localStorage.getItem("aegis_license_key") || "";
-    setToken(savedToken);
     setAccountId(savedAccountId);
     setUserPin(savedPin);
     setLicenseKey(savedLicenseKey);
   }, []);
+
+  // Check for payment reference in URL and auto-verify
+  useEffect(() => {
+    const searchParams = new URLSearchParams(window.location.search);
+    const reference = searchParams.get('reference') || searchParams.get('trxref');
+
+    if (reference) {
+      verifyPaymentReference(reference);
+    }
+  }, []);
+
+  const verifyPaymentReference = async (reference: string) => {
+    setIsVerifyingPayment(true);
+    try {
+      const res = await fetch(`/api/license?reference=${encodeURIComponent(reference)}`);
+      const data = await res.json();
+
+      if (data.success && data.license) {
+        const licenseKey = data.license.key;
+        setPaymentConfirmed({ licenseKey: licenseKey, tier: data.license.tier });
+        setLicenseKeyInput(licenseKey); // Pre-fill the license key input
+        // Clean up URL to remove reference parameter
+        const newUrl = window.location.pathname;
+        window.history.replaceState({}, document.title, newUrl);
+      }
+    } catch (err) {
+      console.error('Payment verification error:', err);
+    } finally {
+      setIsVerifyingPayment(false);
+    }
+  };
 
   const validateLicense = async (accountId: string, licenseKey: string): Promise<boolean> => {
     // Master account bypass
@@ -79,11 +108,9 @@ export default function SubscriberUserDashboard() {
     }
 
     setLicenseError("");
-    localStorage.setItem("aegis_access_token", tokenInput.trim());
     localStorage.setItem("aegis_account_id", accountIdInput.trim());
     localStorage.setItem("aegis_user_pin", userPinInput.trim());
     localStorage.setItem("aegis_license_key", licenseKeyInput.trim());
-    setToken(tokenInput.trim());
     setAccountId(accountIdInput.trim());
     setUserPin(userPinInput.trim());
     setLicenseKey(licenseKeyInput.trim());
@@ -91,20 +118,16 @@ export default function SubscriberUserDashboard() {
   };
 
   useEffect(() => {
-    if (!token) return;
+    // Only need userPin and licenseKey for authentication
+    if (!licenseKey) return;
 
     const fetchLiveMetrics = async () => {
       try {
         const headers: Record<string, string> = {
-          'x-aegis-token': token,
-          'x-user-pin': userPin
+          'x-user-pin': userPin,
+          'x-license-key': licenseKey,
+          'x-account-id': accountId
         };
-
-        // Add license key if available
-        if (licenseKey) {
-          headers['x-license-key'] = licenseKey;
-          headers['x-account-id'] = accountId;
-        }
 
         const res = await fetch('/api/metrics', { headers });
 
@@ -126,21 +149,17 @@ export default function SubscriberUserDashboard() {
     fetchLiveMetrics();
     const interval = setInterval(fetchLiveMetrics, 800);
     return () => clearInterval(interval);
-  }, [token, userPin, licenseKey, accountId]);
+  }, [userPin, licenseKey, accountId]);
 
   const sendRemoteCommand = async (action: "START" | "STOP" | "SET_MODE", mode?: string) => {
     setCmdPending(action === "SET_MODE" ? `Switching to ${mode}...` : `${action} command sent...`);
 
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
-      'x-aegis-token': token,
-      'x-user-pin': userPin
+      'x-user-pin': userPin,
+      'x-license-key': licenseKey,
+      'x-account-id': accountId
     };
-
-    if (licenseKey) {
-      headers['x-license-key'] = licenseKey;
-      headers['x-account-id'] = accountId;
-    }
 
     await fetch('/api/metrics', {
       method: 'POST',
@@ -152,26 +171,58 @@ export default function SubscriberUserDashboard() {
   };
 
   const handleLogout = () => {
-    localStorage.removeItem("aegis_access_token");
     localStorage.removeItem("aegis_account_id");
     localStorage.removeItem("aegis_user_pin");
     localStorage.removeItem("aegis_license_key");
-    setToken("");
     setAccountId("");
     setUserPin("");
     setLicenseKey("");
     setTelemetry(null);
   };
 
-  if (authError || !token) {
+  if (authError || !licenseKey) {
     return (
       <main className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-6">
-        <form
-          onSubmit={handleLogin}
-          className="w-full max-w-sm p-6 rounded-2xl border border-slate-800 bg-slate-900/50 space-y-4"
-        >
-          <h2 className="text-xl font-bold">Aegis Mobile Vault</h2>
-          <p className="text-xs text-slate-400">Enter your MT5 Account ID, Portal PIN, and Security Token to unlock remote controls.</p>
+        <div className="w-full max-w-sm p-6 rounded-2xl border border-slate-800 bg-slate-900/50 space-y-4">
+          {paymentConfirmed && (
+            <div className="mb-4 p-4 rounded-xl border border-emerald-500/40 bg-emerald-500/10 text-emerald-400 space-y-3">
+              <div className="flex items-center gap-2">
+                <span className="text-base">✅</span>
+                <span className="font-bold text-emerald-300">Payment Confirmed!</span>
+              </div>
+              <div className="space-y-2">
+                <p className="text-xs text-slate-400">Your license key has been verified and is ready to use.</p>
+                <div className="flex gap-2">
+                  <div className="flex-1 px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm font-mono font-bold text-emerald-300 text-center">
+                    {paymentConfirmed.licenseKey}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard.writeText(paymentConfirmed.licenseKey);
+                      setCmdPending('Copied!');
+                      setTimeout(() => setCmdPending(''), 2000);
+                    }}
+                    className="px-4 py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-sm transition"
+                  >
+                    Copy Key
+                  </button>
+                </div>
+                <p className="text-xs text-slate-500">Paste this key into your desktop <code className="font-mono">AEGIS_LAUNCHER.py</code> app</p>
+              </div>
+            </div>
+          )}
+          {isVerifyingPayment && (
+            <div className="mb-4 p-4 rounded-xl border border-cyan-500/40 bg-cyan-500/10 text-cyan-400 text-center">
+              <span className="text-sm">🔄 Verifying payment...</span>
+            </div>
+          )}
+          <form
+            onSubmit={handleLogin}
+            className="w-full max-w-sm p-6 rounded-2xl border border-slate-800 bg-slate-900/50 space-y-4"
+          >
+            <h2 className="text-xl font-bold">Aegis Mobile Vault</h2>
+            <p className="text-xs text-slate-400">Enter your MT5 Account ID, Portal PIN, and License Key to unlock remote controls.</p>
           <div className="space-y-3">
             <div>
               <label className="block text-xs text-slate-400 mb-1">MT5 Account ID</label>
@@ -194,17 +245,7 @@ export default function SubscriberUserDashboard() {
               />
             </div>
             <div>
-              <label className="block text-xs text-slate-400 mb-1">Security Token</label>
-              <input
-                type="password"
-                value={tokenInput}
-                onChange={(e) => setTokenInput(e.target.value)}
-                placeholder="Security Token"
-                className="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-slate-100"
-              />
-            </div>
-            <div>
-              <label className="block text-xs text-slate-400 mb-1">License Key (Optional)</label>
+              <label className="block text-xs text-slate-400 mb-1">License Key</label>
               <input
                 type="text"
                 value={licenseKeyInput}
@@ -219,6 +260,7 @@ export default function SubscriberUserDashboard() {
             Unlock Portal
           </button>
         </form>
+        </div>
       </main>
     );
   }
@@ -323,7 +365,7 @@ export default function SubscriberUserDashboard() {
               onClick={async () => {
                 await fetch('/api/metrics', {
                   method: 'POST',
-                  headers: { 'Content-Type': 'application/json', 'x-aegis-token': token, 'x-user-pin': userPin },
+                  headers: { 'Content-Type': 'application/json', 'x-license-key': licenseKey, 'x-user-pin': userPin },
                   body: JSON.stringify({ active_symbols: DEFAULT_MAIN_4, user_updated_symbols: true })
                 });
               }}
@@ -345,7 +387,7 @@ export default function SubscriberUserDashboard() {
 
                 await fetch('/api/metrics', {
                   method: 'POST',
-                  headers: { 'Content-Type': 'application/json', 'x-aegis-token': token, 'x-user-pin': userPin },
+                  headers: { 'Content-Type': 'application/json', 'x-license-key': licenseKey, 'x-user-pin': userPin },
                   body: JSON.stringify({ active_symbols: updated, user_updated_symbols: true })
                 });
               };

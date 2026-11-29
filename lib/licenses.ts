@@ -12,13 +12,20 @@ export function generateLicenseKey(tier: 'PRO' | 'VIP' | 'ENTERPRISE' = 'PRO'): 
 
 export function determineTier(amount: number): 'PRO' | 'VIP' | 'ENTERPRISE' {
   // Amount is in kobo (Nigerian currency) - 100 kobo = 1 NGN
-  // Adjust thresholds as needed for your pricing
-  if (amount >= 5000000) { // 50,000 NGN+
+  // Pricing tiers:
+  // PRO: ₦50,000/month = 5,000,000 kobo
+  // VIP: ₦200,000/quarter = 20,000,000 kobo
+  // ENTERPRISE: ₦300,000 = 30,000,000 kobo
+  // Thresholds (in kobo):
+  // - ENTERPRISE: >= 25,000,000 (₦250,000+)
+  // - VIP: >= 15,000,000 (₦150,000+)
+  // - PRO: < 15,000,000 (₦150,000)
+  if (amount >= 25000000) { // ₦250,000+ (ENTERPRISE tier)
     return 'ENTERPRISE';
-  } else if (amount >= 1000000) { // 10,000 NGN+
+  } else if (amount >= 15000000) { // ₦150,000+ (VIP tier)
     return 'VIP';
   }
-  return 'PRO';
+  return 'PRO'; // Below ₦150,000 (PRO tier)
 }
 
 // Master account ID that bypasses license checks

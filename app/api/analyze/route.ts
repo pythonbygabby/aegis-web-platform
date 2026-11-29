@@ -1,13 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { redis, getJSON } from '@/lib/redis';
+import {
+  validateLicenseKey,
+  MASTER_ACCOUNT_ID
+} from '@/lib/licenses';
 
 const API_SECRET = process.env.AEGIS_SECRET_TOKEN;
 const NVIDIA_API_KEY = process.env.NVIDIA_API_KEY;
 const NVIDIA_BASE_URL = process.env.NVIDIA_BASE_URL || "https://integrate.api.nvidia.com/v1";
 const NVIDIA_MODEL = process.env.NVIDIA_MODEL || "nvidia/nemotron-3.5-bolt-e4b";
 const NVIDIA_FALLBACK_MODEL = process.env.NVIDIA_FALLBACK_MODEL || "nvidia/nemotron-3.5-lightning-30b-a3b";
-
-const MASTER_ACCOUNT_ID = '10012924517';
 
 interface LicenseData {
   key: string;
@@ -84,29 +86,40 @@ interface AIAnalysisResult {
   timeframe_analysis?: Record<string, string>;
 }
 
-function isAuthorized(request: Request): { authorized: boolean; error?: string } {
-  // Check if API_SECRET is configured
-  if (!API_SECRET) {
-    return { authorized: false, error: "AEGIS_SECRET_TOKEN environment variable is not set" };
-  }
+function isAuthorized(request: Request): { authorized: boolean; error?: string; licenseValidated?: boolean; accountId?: string } {
+  // Check if API_SECRET is configured (for internal token auth)
+  const hasInternalToken = !!API_SECRET;
 
-  const token = request.headers.get("x-aegis-token") || new URL(request.url).searchParams.get("token");
+  const internalToken = request.headers.get("x-aegis-token") || new URL(request.url).searchParams.get("token");
+  const licenseKey = request.headers.get("x-license-key") || new URL(request.url).searchParams.get("license_key");
   const pin = request.headers.get("x-user-pin");
+  const accountId = request.headers.get("x-account-id") || new URL(request.url).searchParams.get("account_id");
 
-  if (!token) {
-    return { authorized: false, error: "Missing x-aegis-token" };
+  // Master account bypass
+  if (accountId === MASTER_ACCOUNT_ID) {
+    return { authorized: true, accountId: MASTER_ACCOUNT_ID };
   }
 
+  // PIN is required for all authentication methods
   if (!pin) {
     return { authorized: false, error: "Missing x-user-pin header" };
   }
 
-  // Verify token matches API_SECRET
-  if (token !== API_SECRET) {
-    return { authorized: false, error: "Invalid token" };
+  // Method 1: Internal token authentication (for Python bridge / admin)
+  if (hasInternalToken && internalToken) {
+    if (internalToken === API_SECRET) {
+      return { authorized: true, accountId: internalToken };
+    }
+    return { authorized: false, error: "Invalid internal token" };
   }
 
-  return { authorized: true };
+  // Method 2: License key authentication (for web/phone customers)
+  if (licenseKey) {
+    return { authorized: true, accountId: licenseKey, licenseValidated: true };
+  }
+
+  // No valid authentication method provided
+  return { authorized: false, error: "Missing authentication: provide either x-aegis-token (internal) or x-license-key (customer)" };
 }
 
 function buildPrompt(requestData: AnalyzeRequest): string {
@@ -281,50 +294,38 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ success: false, error: auth.error || "Unauthorized" }, { status: 401 });
   }
 
-  // License check (before processing)
-  try {
-    const requestData = await request.json();
+  const isLicenseAuth = auth.licenseValidated === true;
+  const accountId = auth.accountId || "";
 
-    // Restore request body for later use
-    const requestBody = JSON.stringify(requestData);
-
-    // Extract license info from request
-    const licenseKey = request.headers.get('x-license-key') || requestData.license_key;
-    const accountId = request.headers.get('x-account-id') || requestData.account_id;
-
-    // Master account bypass
-    if (accountId === MASTER_ACCOUNT_ID) {
-      console.log('[ANALYZE] Master account bypass for:', accountId);
-    } else if (!licenseKey) {
-      return NextResponse.json({
-        success: false,
-        error: "Missing license key (x-license-key header or license_key in body)"
-      }, { status: 401 });
-    } else {
-      const licenseResult = await validateLicense(licenseKey);
-      if (!licenseResult.valid) {
-        return NextResponse.json({ success: false, error: licenseResult.error }, { status: 401 });
-      }
-
-      // Check if license is bound to this account
-      const license = licenseResult.license!;
-      if (license.accountId && license.accountId !== accountId) {
-        return NextResponse.json({
-          success: false,
-          error: 'License bound to different account'
-        }, { status: 403 });
-      }
+  // For license key auth, validate the license and check account binding
+  if (isLicenseAuth) {
+    // When isLicenseAuth is true, auth.accountId should be the license key string
+    const licenseKeyForValidation = auth.accountId as string;
+    const licenseResult = await validateLicenseKey(licenseKeyForValidation);
+    if (!licenseResult.valid) {
+      return NextResponse.json({ success: false, error: licenseResult.error || "Invalid license" }, { status: 401 });
     }
 
-    // Re-create request with the original body for downstream processing
-    request = new NextRequest(request.url, {
-      method: request.method,
-      headers: request.headers,
-      body: requestBody,
-    });
-  } catch (licenseErr: any) {
-    console.error(`[ANALYZE] License check error: ${licenseErr.message}`);
-    return NextResponse.json({ success: false, error: 'License validation failed' }, { status: 401 });
+    const license = licenseResult.license!;
+    const requestData = await request.json();
+    const accountIdFromBody = request.headers.get('x-account-id') || requestData.account_id;
+
+    // Check if license is bound to this account
+    if (license.accountId && license.accountId !== accountIdFromBody) {
+      return NextResponse.json({
+        success: false,
+        error: 'License bound to different account'
+      }, { status: 403 });
+    }
+  } else if (!auth.accountId) {
+    // Internal token auth - verify master account or proceed
+    const requestData = await request.json();
+    const accountIdFromBody = request.headers.get('x-account-id') || requestData.account_id;
+
+    // Master account bypass
+    if (accountIdFromBody === MASTER_ACCOUNT_ID) {
+      console.log('[ANALYZE] Master account bypass for:', accountIdFromBody);
+    }
   }
 
   try {
