@@ -1,10 +1,37 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { redis, getJSON } from '@/lib/redis';
 
-const API_SECRET = process.env.AEGIS_SECRET_TOKEN || "aegis-private-mobile-key-2026";
+const API_SECRET = process.env.AEGIS_SECRET_TOKEN;
 const NVIDIA_API_KEY = process.env.NVIDIA_API_KEY;
 const NVIDIA_BASE_URL = process.env.NVIDIA_BASE_URL || "https://integrate.api.nvidia.com/v1";
 const NVIDIA_MODEL = process.env.NVIDIA_MODEL || "nvidia/nemotron-3.5-bolt-e4b";
 const NVIDIA_FALLBACK_MODEL = process.env.NVIDIA_FALLBACK_MODEL || "nvidia/nemotron-3.5-lightning-30b-a3b";
+
+const MASTER_ACCOUNT_ID = '10012924517';
+
+interface LicenseData {
+  key: string;
+  email: string;
+  tier: string;
+  status: 'active' | 'inactive';
+  createdAt: string;
+  metadata: any;
+  accountId?: string;
+}
+
+async function validateLicense(key: string): Promise<{ valid: boolean; license?: LicenseData; error?: string }> {
+  const license = await getJSON<LicenseData>(`license:${key.toUpperCase()}`);
+
+  if (!license) {
+    return { valid: false, error: 'License key not found' };
+  }
+
+  if (license.status !== 'active') {
+    return { valid: false, error: 'License is inactive or expired' };
+  }
+
+  return { valid: true, license };
+}
 
 interface AnalyzeRequest {
   symbol: string;
@@ -58,6 +85,11 @@ interface AIAnalysisResult {
 }
 
 function isAuthorized(request: Request): { authorized: boolean; error?: string } {
+  // Check if API_SECRET is configured
+  if (!API_SECRET) {
+    return { authorized: false, error: "AEGIS_SECRET_TOKEN environment variable is not set" };
+  }
+
   const token = request.headers.get("x-aegis-token") || new URL(request.url).searchParams.get("token");
   const pin = request.headers.get("x-user-pin");
 
@@ -247,6 +279,52 @@ export async function POST(request: NextRequest) {
   const auth = isAuthorized(request);
   if (!auth.authorized) {
     return NextResponse.json({ success: false, error: auth.error || "Unauthorized" }, { status: 401 });
+  }
+
+  // License check (before processing)
+  try {
+    const requestData = await request.json();
+
+    // Restore request body for later use
+    const requestBody = JSON.stringify(requestData);
+
+    // Extract license info from request
+    const licenseKey = request.headers.get('x-license-key') || requestData.license_key;
+    const accountId = request.headers.get('x-account-id') || requestData.account_id;
+
+    // Master account bypass
+    if (accountId === MASTER_ACCOUNT_ID) {
+      console.log('[ANALYZE] Master account bypass for:', accountId);
+    } else if (!licenseKey) {
+      return NextResponse.json({
+        success: false,
+        error: "Missing license key (x-license-key header or license_key in body)"
+      }, { status: 401 });
+    } else {
+      const licenseResult = await validateLicense(licenseKey);
+      if (!licenseResult.valid) {
+        return NextResponse.json({ success: false, error: licenseResult.error }, { status: 401 });
+      }
+
+      // Check if license is bound to this account
+      const license = licenseResult.license!;
+      if (license.accountId && license.accountId !== accountId) {
+        return NextResponse.json({
+          success: false,
+          error: 'License bound to different account'
+        }, { status: 403 });
+      }
+    }
+
+    // Re-create request with the original body for downstream processing
+    request = new NextRequest(request.url, {
+      method: request.method,
+      headers: request.headers,
+      body: requestBody,
+    });
+  } catch (licenseErr: any) {
+    console.error(`[ANALYZE] License check error: ${licenseErr.message}`);
+    return NextResponse.json({ success: false, error: 'License validation failed' }, { status: 401 });
   }
 
   try {

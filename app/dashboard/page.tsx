@@ -15,37 +15,99 @@ const DEFAULT_FOREX_METALS = [
   "XAGUSD"
 ];
 
+const MASTER_ACCOUNT_ID = '10012924517';
+
 export default function SubscriberUserDashboard() {
   const [telemetry, setTelemetry] = useState<any>(null);
   const [token, setToken] = useState<string>("");
   const [accountId, setAccountId] = useState<string>("");
   const [userPin, setUserPin] = useState<string>("");
+  const [licenseKey, setLicenseKey] = useState<string>("");
   const [tokenInput, setTokenInput] = useState<string>("");
   const [accountIdInput, setAccountIdInput] = useState<string>("");
   const [userPinInput, setUserPinInput] = useState<string>("");
+  const [licenseKeyInput, setLicenseKeyInput] = useState<string>("");
   const [authError, setAuthError] = useState<boolean>(false);
+  const [licenseError, setLicenseError] = useState<string>("");
   const [cmdPending, setCmdPending] = useState<string>("");
 
   useEffect(() => {
     const savedToken = localStorage.getItem("aegis_access_token") || "aegis-private-mobile-key-2026";
     const savedAccountId = localStorage.getItem("aegis_account_id") || "";
     const savedPin = localStorage.getItem("aegis_user_pin") || "";
+    const savedLicenseKey = localStorage.getItem("aegis_license_key") || "";
     setToken(savedToken);
     setAccountId(savedAccountId);
     setUserPin(savedPin);
+    setLicenseKey(savedLicenseKey);
   }, []);
+
+  const validateLicense = async (accountId: string, licenseKey: string): Promise<boolean> => {
+    // Master account bypass
+    if (accountId === MASTER_ACCOUNT_ID) {
+      return true;
+    }
+
+    // If no license key provided, fail
+    if (!licenseKey || licenseKey.trim() === '') {
+      return false;
+    }
+
+    try {
+      const res = await fetch('/api/license', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ key: licenseKey, account_id: accountId })
+      });
+      const data = await res.json();
+      return data.success === true;
+    } catch (err) {
+      console.error('License validation error:', err);
+      return false;
+    }
+  };
+
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+
+    // Validate license before saving
+    const licenseValid = await validateLicense(accountIdInput.trim(), licenseKeyInput.trim());
+
+    if (!licenseValid) {
+      setLicenseError("Invalid or missing license key. Master account (10012924517) bypasses this check.");
+      return;
+    }
+
+    setLicenseError("");
+    localStorage.setItem("aegis_access_token", tokenInput.trim());
+    localStorage.setItem("aegis_account_id", accountIdInput.trim());
+    localStorage.setItem("aegis_user_pin", userPinInput.trim());
+    localStorage.setItem("aegis_license_key", licenseKeyInput.trim());
+    setToken(tokenInput.trim());
+    setAccountId(accountIdInput.trim());
+    setUserPin(userPinInput.trim());
+    setLicenseKey(licenseKeyInput.trim());
+    setAuthError(false);
+  };
 
   useEffect(() => {
     if (!token) return;
 
     const fetchLiveMetrics = async () => {
       try {
-        const res = await fetch('/api/metrics', {
-          headers: {
-            'x-aegis-token': token,
-            'x-user-pin': userPin
-          }
-        });
+        const headers: Record<string, string> = {
+          'x-aegis-token': token,
+          'x-user-pin': userPin
+        };
+
+        // Add license key if available
+        if (licenseKey) {
+          headers['x-license-key'] = licenseKey;
+          headers['x-account-id'] = accountId;
+        }
+
+        const res = await fetch('/api/metrics', { headers });
+
         if (res.status === 401) {
           setAuthError(true);
           return;
@@ -64,17 +126,25 @@ export default function SubscriberUserDashboard() {
     fetchLiveMetrics();
     const interval = setInterval(fetchLiveMetrics, 800);
     return () => clearInterval(interval);
-  }, [token, userPin]);
+  }, [token, userPin, licenseKey, accountId]);
 
   const sendRemoteCommand = async (action: "START" | "STOP" | "SET_MODE", mode?: string) => {
     setCmdPending(action === "SET_MODE" ? `Switching to ${mode}...` : `${action} command sent...`);
+
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      'x-aegis-token': token,
+      'x-user-pin': userPin
+    };
+
+    if (licenseKey) {
+      headers['x-license-key'] = licenseKey;
+      headers['x-account-id'] = accountId;
+    }
+
     await fetch('/api/metrics', {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-aegis-token': token,
-        'x-user-pin': userPin
-      },
+      headers,
       body: JSON.stringify({
         remote_command: { action, mode }
       })
@@ -85,21 +155,12 @@ export default function SubscriberUserDashboard() {
     localStorage.removeItem("aegis_access_token");
     localStorage.removeItem("aegis_account_id");
     localStorage.removeItem("aegis_user_pin");
+    localStorage.removeItem("aegis_license_key");
     setToken("");
     setAccountId("");
     setUserPin("");
+    setLicenseKey("");
     setTelemetry(null);
-  };
-
-  const handleLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    localStorage.setItem("aegis_access_token", tokenInput.trim());
-    localStorage.setItem("aegis_account_id", accountIdInput.trim());
-    localStorage.setItem("aegis_user_pin", userPinInput.trim());
-    setToken(tokenInput.trim());
-    setAccountId(accountIdInput.trim());
-    setUserPin(userPinInput.trim());
-    setAuthError(false);
   };
 
   if (authError || !token) {
@@ -141,6 +202,17 @@ export default function SubscriberUserDashboard() {
                 placeholder="Security Token"
                 className="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-slate-100"
               />
+            </div>
+            <div>
+              <label className="block text-xs text-slate-400 mb-1">License Key (Optional)</label>
+              <input
+                type="text"
+                value={licenseKeyInput}
+                onChange={(e) => setLicenseKeyInput(e.target.value.toUpperCase())}
+                placeholder="AEGIS-PRO-XXXX-XXXX"
+                className="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-slate-100"
+              />
+              {licenseError && <p className="text-xs text-rose-400 mt-1">{licenseError}</p>}
             </div>
           </div>
           <button type="submit" className="w-full py-2.5 rounded-xl bg-cyan-500 text-slate-950 font-bold text-sm">

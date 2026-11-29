@@ -11,7 +11,9 @@ const ALL_SYMBOLS = [
   "XAGUSD"
 ];
 
-const API_SECRET = process.env.AEGIS_SECRET_TOKEN || "aegis-private-mobile-key-2026";
+// API_SECRET will be validated at runtime in the handler functions
+// This allows the module to load during static generation even if env var is not set
+const API_SECRET = process.env.AEGIS_SECRET_TOKEN;
 
 // Redis key prefixes
 const ACCOUNT_KEY_PREFIX = 'account:';
@@ -156,6 +158,11 @@ async function acknowledgeCommand(accountId: string, commandId: number): Promise
 }
 
 function isAuthorized(request: Request): { authorized: boolean; accountId?: string; error?: string } {
+  // Check if API_SECRET is configured
+  if (!API_SECRET) {
+    return { authorized: false, error: "AEGIS_SECRET_TOKEN environment variable is not set" };
+  }
+
   const authHeader = request.headers.get("x-aegis-token") || new URL(request.url).searchParams.get("token");
   const pin = request.headers.get("x-user-pin");
 
