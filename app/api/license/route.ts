@@ -154,9 +154,13 @@ export async function POST(request: NextRequest) {
 
   try {
     const body = await request.json();
-    const { key, account_id } = body;
 
-    if (!key || !account_id) {
+    // Accept both 'key' and 'license_key' for compatibility
+    const licenseKey = (body.key || body.license_key || "").trim();
+    // Accept both 'account_id' and 'accountId' for compatibility
+    const accountId = String(body.account_id || body.accountId || "PRE_CHECK").trim();
+
+    if (!licenseKey || !accountId) {
       return NextResponse.json({
         success: false,
         error: 'Missing key or account_id'
@@ -164,7 +168,7 @@ export async function POST(request: NextRequest) {
     }
 
     // Master license key bypass (timing-safe comparison)
-    if (isMasterLicenseKey(key)) {
+    if (isMasterLicenseKey(licenseKey)) {
       return NextResponse.json({
         success: true,
         license: { key: 'MASTER', tier: 'MASTER', status: 'active' },
@@ -173,15 +177,27 @@ export async function POST(request: NextRequest) {
     }
 
     // Validate license key
-    const result = await validateLicenseKey(key.toUpperCase());
+    const result = await validateLicenseKey(licenseKey.toUpperCase());
     if (!result.valid) {
       return NextResponse.json({ success: false, error: result.error }, { status: 401 });
     }
 
     const license = result.license!;
 
+    // If accountId is PRE_CHECK, validate without binding
+    if (accountId === "PRE_CHECK") {
+      return NextResponse.json({
+        success: true,
+        license: {
+          key: license.key,
+          tier: license.tier,
+          status: license.status
+        }
+      });
+    }
+
     // Check if license is already bound to another account
-    if (license.accountId && license.accountId !== account_id) {
+    if (license.accountId && license.accountId !== accountId) {
       return NextResponse.json({
         success: false,
         error: 'License already bound to another account'
@@ -189,7 +205,7 @@ export async function POST(request: NextRequest) {
     }
 
     // Bind license to account
-    license.accountId = account_id;
+    license.accountId = accountId;
     await setJSON(`license:${license.key}`, license);
 
     return NextResponse.json({
