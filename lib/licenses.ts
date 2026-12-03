@@ -5,34 +5,68 @@ import crypto from 'crypto';
 // Tier: PRO, VIP, ENTERPRISE (based on amount/plan)
 export function generateLicenseKey(tier: 'PRO' | 'VIP' | 'ENTERPRISE' = 'PRO'): string {
   const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
-  const randomPart1 = Array.from({ length: 4 }, () => chars[Math.floor(Math.random() * chars.length)]).join('');
-  const randomPart2 = Array.from({ length: 4 }, () => chars[Math.floor(Math.random() * chars.length)]).join('');
+  // Use crypto.randomBytes for cryptographically secure random generation
+  const randomBytes1 = crypto.randomBytes(4);
+  const randomBytes2 = crypto.randomBytes(4);
+  const randomPart1 = Array.from(randomBytes1, (b) => chars[b % chars.length]).join('');
+  const randomPart2 = Array.from(randomBytes2, (b) => chars[b % chars.length]).join('');
   return `AEGIS-${tier}-${randomPart1}-${randomPart2}`;
 }
 
 export function determineTier(amount: number): 'PRO' | 'VIP' | 'ENTERPRISE' {
   // Amount is in kobo (Nigerian currency) - 100 kobo = 1 NGN
-  // Pricing tiers:
-  // PRO: ₦50,000/month = 5,000,000 kobo
-  // VIP: ₦200,000/quarter = 20,000,000 kobo
-  // ENTERPRISE: ₦300,000 = 30,000,000 kobo
+  // Selar pricing tiers:
+  // PRO: ₦72,000/month = 7,200,000 kobo
+  // VIP: ₦800,000/quarter = 80,000,000 kobo
+  // ENTERPRISE: ₦1,800,000/year = 180,000,000 kobo
   // Thresholds (in kobo):
-  // - ENTERPRISE: >= 25,000,000 (₦250,000+)
-  // - VIP: >= 15,000,000 (₦150,000+)
-  // - PRO: < 15,000,000 (₦150,000)
-  if (amount >= 25000000) { // ₦250,000+ (ENTERPRISE tier)
+  // - ENTERPRISE: >= 150,000,000 (₦1,500,000+)
+  // - VIP: >= 50,000,000 (₦500,000+)
+  // - PRO: < 50,000,000 (₦500,000)
+  if (amount >= 150000000) { // ₦1,500,000+ (ENTERPRISE tier)
     return 'ENTERPRISE';
-  } else if (amount >= 15000000) { // ₦150,000+ (VIP tier)
+  } else if (amount >= 50000000) { // ₦500,000+ (VIP tier)
     return 'VIP';
   }
-  return 'PRO'; // Below ₦150,000 (PRO tier)
+  return 'PRO'; // Below ₦500,000 (PRO tier)
 }
 
-// Master account ID that bypasses license checks
-export const MASTER_ACCOUNT_ID = '10012924517';
+// Master license key that bypasses license checks
+export const MASTER_LICENSE_KEY = process.env.MASTER_LICENSE_KEY || '';
 
-// Paystack secret key
+// Paystack secret key (legacy)
 export const PAYSTACK_SECRET_KEY = process.env.PAYSTACK_SECRET_KEY;
+
+// Selar webhook secret
+export const SELAR_WEBHOOK_SECRET = process.env.SELAR_WEBHOOK_SECRET;
+
+/**
+ * Check if a license key is the master license key (timing-safe comparison)
+ */
+export function isMasterLicenseKey(key: string): boolean {
+  if (!MASTER_LICENSE_KEY) return false;
+  // Timing-safe comparison to prevent timing attacks
+  if (key.length !== MASTER_LICENSE_KEY.length) return false;
+  let result = 0;
+  for (let i = 0; i < key.length; i++) {
+    result |= key.charCodeAt(i) ^ MASTER_LICENSE_KEY.charCodeAt(i);
+  }
+  return result === 0;
+}
+
+/**
+ * Verify Selar webhook signature (timing-safe comparison)
+ */
+export function verifySelarWebhookSignature(payload: string, signature: string): boolean {
+  if (!SELAR_WEBHOOK_SECRET) return false;
+  const expectedSignature = crypto.createHmac('sha256', SELAR_WEBHOOK_SECRET).update(payload).digest('hex');
+  if (signature.length !== expectedSignature.length) return false;
+  let result = 0;
+  for (let i = 0; i < signature.length; i++) {
+    result |= signature.charCodeAt(i) ^ expectedSignature.charCodeAt(i);
+  }
+  return result === 0;
+}
 
 export interface LicenseData {
   key: string;
@@ -184,6 +218,76 @@ export async function provisionLicenseFromPaystack(data: any): Promise<{ license
  * Deactivate license by reference (for subscription cancel/disable)
  */
 export async function deactivateLicenseByReference(reference: string): Promise<boolean> {
+  const refData = await getJSON<{ key: string }>(`ref:${reference}`);
+  if (refData?.key) {
+    await deactivateLicense(refData.key);
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Provision license from Selar transaction data
+ * Handles idempotency via reference - returns existing license if reference was already processed
+ */
+export async function provisionLicenseFromSelar(data: any): Promise<{ license: LicenseData; created: boolean }> {
+  const email = data.customer?.email;
+  const amount = data.amount; // in kobo
+  const reference = data.reference || data.id || data.reference_id;
+
+  if (!email) {
+    throw new Error('No customer email in Selar data');
+  }
+
+  if (!reference) {
+    throw new Error('No reference in Selar data');
+  }
+
+  // Check idempotency - has this reference already been processed?
+  const existingByRef = await getLicenseByReference(reference);
+  if (existingByRef) {
+    console.log(`[LICENSE] Reference ${reference} already processed, returning existing license: ${existingByRef.key}`);
+    return { license: existingByRef, created: false };
+  }
+
+  // Determine tier and generate key
+  const tier = determineTier(amount);
+  const licenseKey = generateLicenseKey(tier);
+  const normalizedEmail = normalizeEmail(email);
+
+  // Determine product code/tier from Selar product data
+  const productCode = data.product?.id || data.product?.code || data.product_code || data.plan;
+  let tierFromProduct = tier;
+  if (productCode) {
+    const code = productCode.toLowerCase();
+    if (code.includes('pg97z373m6') || code.includes('pro')) tierFromProduct = 'PRO';
+    else if (code.includes('gt06b09kd8') || code.includes('vip')) tierFromProduct = 'VIP';
+    else if (code.includes('i83ym677ez') || code.includes('enterprise')) tierFromProduct = 'ENTERPRISE';
+  }
+
+  // Save license with all indexes
+  await saveLicense(licenseKey, email, tierFromProduct, {
+    reference,
+    amount,
+    productCode,
+    plan: data.plan || data.metadata?.plan,
+    paidAt: data.paid_at || data.created_at,
+    channel: data.channel,
+    subscriptionCode: data.subscription_code,
+    nextPaymentDate: data.next_payment_date,
+    planCode: data.plan?.plan_code,
+  });
+
+  console.log(`[LICENSE] Generated new license: ${licenseKey} for ${normalizedEmail} (${tierFromProduct})`);
+
+  const license = await getJSON<LicenseData>(`license:${licenseKey}`);
+  return { license: license!, created: true };
+}
+
+/**
+ * Deactivate license by reference (for subscription cancel/disable) - Selar version
+ */
+export async function deactivateLicenseByReferenceForSelar(reference: string): Promise<boolean> {
   const refData = await getJSON<{ key: string }>(`ref:${reference}`);
   if (refData?.key) {
     await deactivateLicense(refData.key);

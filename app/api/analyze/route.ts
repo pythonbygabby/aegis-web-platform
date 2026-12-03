@@ -2,8 +2,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import { redis, getJSON } from '@/lib/redis';
 import {
   validateLicenseKey,
-  MASTER_ACCOUNT_ID
+  isMasterLicenseKey
 } from '@/lib/licenses';
+import { checkRateLimit, createRateLimitHeaders, getRateLimitIdentifier, RATE_LIMIT_CONFIGS } from '@/lib/rate-limit';
 
 const API_SECRET = process.env.AEGIS_SECRET_TOKEN;
 const NVIDIA_API_KEY = process.env.NVIDIA_API_KEY;
@@ -95,9 +96,9 @@ function isAuthorized(request: Request): { authorized: boolean; error?: string; 
   const pin = request.headers.get("x-user-pin");
   const accountId = request.headers.get("x-account-id") || new URL(request.url).searchParams.get("account_id");
 
-  // Master account bypass
-  if (accountId === MASTER_ACCOUNT_ID) {
-    return { authorized: true, accountId: MASTER_ACCOUNT_ID };
+  // Master license key bypass (timing-safe comparison)
+  if (licenseKey && isMasterLicenseKey(licenseKey)) {
+    return { authorized: true, accountId: licenseKey, licenseValidated: true };
   }
 
   // PIN is required for all authentication methods
@@ -294,6 +295,16 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ success: false, error: auth.error || "Unauthorized" }, { status: 401 });
   }
 
+  // Rate limiting
+  const rateLimitResult = await checkRateLimit(getRateLimitIdentifier(request), RATE_LIMIT_CONFIGS.analyze);
+  if (!rateLimitResult.allowed) {
+    const headers = createRateLimitHeaders(rateLimitResult);
+    return NextResponse.json(
+      { success: false, error: 'Rate limit exceeded', retryAfter: headers['Retry-After'] },
+      { status: 429, headers }
+    );
+  }
+
   const isLicenseAuth = auth.licenseValidated === true;
   const accountId = auth.accountId || "";
 
@@ -318,13 +329,13 @@ export async function POST(request: NextRequest) {
       }, { status: 403 });
     }
   } else if (!auth.accountId) {
-    // Internal token auth - verify master account or proceed
+    // Internal token auth - verify master license key or proceed
     const requestData = await request.json();
-    const accountIdFromBody = request.headers.get('x-account-id') || requestData.account_id;
+    const licenseKey = request.headers.get('x-license-key') || requestData.license_key;
 
-    // Master account bypass
-    if (accountIdFromBody === MASTER_ACCOUNT_ID) {
-      console.log('[ANALYZE] Master account bypass for:', accountIdFromBody);
+    // Master license key bypass (checked via timing-safe comparison)
+    if (licenseKey && isMasterLicenseKey(licenseKey)) {
+      console.log('[ANALYZE] Master license key bypass');
     }
   }
 

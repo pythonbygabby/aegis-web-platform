@@ -5,9 +5,10 @@ import {
   getLicenseByEmail,
   getLicenseByReference,
   provisionLicenseFromPaystack,
-  MASTER_ACCOUNT_ID,
+  isMasterLicenseKey,
   normalizeEmail
 } from '@/lib/licenses';
+import { checkRateLimit, createRateLimitHeaders, getRateLimitIdentifier, RATE_LIMIT_CONFIGS } from '@/lib/rate-limit';
 
 const PAYSTACK_SECRET_KEY = process.env.PAYSTACK_SECRET_KEY;
 
@@ -22,6 +23,16 @@ interface LicenseData {
 }
 
 export async function GET(request: NextRequest) {
+  // Rate limiting
+  const rateLimitResult = await checkRateLimit(getRateLimitIdentifier(request), RATE_LIMIT_CONFIGS.license);
+  if (!rateLimitResult.allowed) {
+    const headers = createRateLimitHeaders(rateLimitResult);
+    return NextResponse.json(
+      { success: false, error: 'Rate limit exceeded', retryAfter: headers['Retry-After'] },
+      { status: 429, headers }
+    );
+  }
+
   const searchParams = request.nextUrl.searchParams;
   const email = searchParams.get('email');
   const reference = searchParams.get('reference');
@@ -131,6 +142,16 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
+  // Rate limiting
+  const rateLimitResult = await checkRateLimit(getRateLimitIdentifier(request), RATE_LIMIT_CONFIGS.license);
+  if (!rateLimitResult.allowed) {
+    const headers = createRateLimitHeaders(rateLimitResult);
+    return NextResponse.json(
+      { success: false, error: 'Rate limit exceeded', retryAfter: headers['Retry-After'] },
+      { status: 429, headers }
+    );
+  }
+
   try {
     const body = await request.json();
     const { key, account_id } = body;
@@ -142,11 +163,11 @@ export async function POST(request: NextRequest) {
       }, { status: 400 });
     }
 
-    // Master account bypass
-    if (account_id === MASTER_ACCOUNT_ID) {
+    // Master license key bypass (timing-safe comparison)
+    if (isMasterLicenseKey(key)) {
       return NextResponse.json({
         success: true,
-        license: { key: 'MASTER', tier: 'ENTERPRISE', status: 'active' },
+        license: { key: 'MASTER', tier: 'MASTER', status: 'active' },
         bypass: true
       });
     }

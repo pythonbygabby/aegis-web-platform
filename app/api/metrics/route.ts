@@ -2,9 +2,10 @@ import { NextRequest, NextResponse } from 'next/server';
 import { redis, getJSON, setJSON } from '@/lib/redis';
 import {
   validateLicenseKey,
-  MASTER_ACCOUNT_ID,
+  isMasterLicenseKey,
   normalizeEmail
 } from '@/lib/licenses';
+import { checkRateLimit, createRateLimitHeaders, getRateLimitIdentifier, RATE_LIMIT_CONFIGS } from '@/lib/rate-limit';
 
 const DEFAULT_SELECTED = ["EURUSD", "GBPUSD", "USDJPY", "XAUUSD"];
 
@@ -26,6 +27,22 @@ const COMMANDS_KEY_PREFIX = 'commands:';
 const COUNTER_KEY_PREFIX = 'counter:';
 
 // Type definitions
+interface ScanReason {
+  symbol: string;
+  code: string;
+  detail: string;
+}
+
+interface ScanSummary {
+  timestamp: string;
+  status_headline: string;
+  reasons: Array<{
+    symbol: string;
+    code: string;
+    detail: string;
+  }>;
+}
+
 interface Telemetry {
   account_id: string;
   owner_name: string;
@@ -47,6 +64,15 @@ interface Telemetry {
   recent_signals: any[];
   last_updated: string;
   user_pin: string;
+  last_scan_summary?: {
+    timestamp: string;
+    status_headline: string;
+    reasons: Array<{
+      symbol: string;
+      code: string;
+      detail: string;
+    }>;
+  };
 }
 
 interface PendingCommand {
@@ -87,6 +113,11 @@ function createDefaultTelemetry(accountId: string): Telemetry {
     recent_signals: [],
     last_updated: new Date().toISOString(),
     user_pin: "",
+    last_scan_summary: {
+      timestamp: "",
+      status_headline: "Initializing...",
+      reasons: []
+    }
   };
 }
 
@@ -171,9 +202,9 @@ function isAuthorized(request: Request): { authorized: boolean; accountId?: stri
   const pin = request.headers.get("x-user-pin");
   const accountId = request.headers.get("x-account-id") || new URL(request.url).searchParams.get("account_id");
 
-  // Master account bypass
-  if (accountId === MASTER_ACCOUNT_ID) {
-    return { authorized: true, accountId: MASTER_ACCOUNT_ID };
+  // Master license key bypass (timing-safe comparison)
+  if (licenseKey && isMasterLicenseKey(licenseKey)) {
+    return { authorized: true, accountId: licenseKey, licenseValidated: true };
   }
 
   // PIN is required for all authentication methods
@@ -202,6 +233,16 @@ export async function POST(request: NextRequest) {
   const auth = isAuthorized(request);
   if (!auth.authorized) {
     return NextResponse.json({ success: false, error: auth.error || "Unauthorized" }, { status: 401 });
+  }
+
+  // Rate limiting
+  const rateLimitResult = await checkRateLimit(getRateLimitIdentifier(request), RATE_LIMIT_CONFIGS.metrics);
+  if (!rateLimitResult.allowed) {
+    const headers = createRateLimitHeaders(rateLimitResult);
+    return NextResponse.json(
+      { success: false, error: 'Rate limit exceeded', retryAfter: headers['Retry-After'] },
+      { status: 429, headers }
+    );
   }
 
   const accountId = auth.accountId || "default";
@@ -306,7 +347,8 @@ export async function POST(request: NextRequest) {
       ...data,
       active_symbols: data.user_updated_symbols ? data.active_symbols : account.telemetry.active_symbols,
       available_symbols: data.available_symbols ? data.available_symbols : account.telemetry.available_symbols,
-      last_updated: new Date().toISOString()
+      last_updated: new Date().toISOString(),
+      last_scan_summary: data.last_scan_summary || account.telemetry.last_scan_summary
     };
 
     if (data.equity !== undefined && Number(data.equity) > 0) {
@@ -336,6 +378,16 @@ export async function GET(request: NextRequest) {
   const auth = isAuthorized(request);
   if (!auth.authorized) {
     return NextResponse.json({ success: false, error: auth.error || "Unauthorized" }, { status: 401 });
+  }
+
+  // Rate limiting
+  const rateLimitResult = await checkRateLimit(getRateLimitIdentifier(request), RATE_LIMIT_CONFIGS.metrics);
+  if (!rateLimitResult.allowed) {
+    const headers = createRateLimitHeaders(rateLimitResult);
+    return NextResponse.json(
+      { success: false, error: 'Rate limit exceeded', retryAfter: headers['Retry-After'] },
+      { status: 429, headers }
+    );
   }
 
   const accountId = auth.accountId || "default";
@@ -371,6 +423,7 @@ export async function GET(request: NextRequest) {
 
   return NextResponse.json({
     ...account.telemetry,
+    last_scan_summary: account.telemetry.last_scan_summary,
     pending_command: pending ? { action: pending.action, mode: pending.mode, id: pending.id } : null
   });
 }

@@ -1,8 +1,8 @@
 import React from 'react';
 
-const PRO_URL = process.env.NEXT_PUBLIC_PAYSTACK_PRO_URL || 'https://paystack.shop/pay/0q9h2cauft';
-const VIP_URL = process.env.NEXT_PUBLIC_PAYSTACK_VIP_URL || 'https://paystack.shop/pay/3u2wufaocx';
-const ENTERPRISE_URL = process.env.NEXT_PUBLIC_PAYSTACK_ENTERPRISE_URL || 'https://paystack.shop/pay/u7su6hay3u';
+const PRO_URL = process.env.NEXT_PUBLIC_SELAR_PRO_URL || 'https://selar.com/pg97z373m6';
+const VIP_URL = process.env.NEXT_PUBLIC_SELAR_VIP_URL || 'https://selar.com/gt06b09kd8';
+const ENTERPRISE_URL = process.env.NEXT_PUBLIC_SELAR_ENTERPRISE_URL || 'https://selar.com/i83ym677ez';
 
 export default function PricingPage() {
   return (
@@ -27,7 +27,7 @@ export default function PricingPage() {
           <div className="p-8 rounded-2xl border border-slate-800 bg-slate-900/40 backdrop-blur-md flex flex-col justify-between space-y-6 hover:border-slate-700 transition">
             <div className="space-y-4">
               <div className="text-xs font-semibold tracking-wider text-emerald-400 uppercase">PRO</div>
-              <div className="text-4xl font-black">₦50,000 <span className="text-sm font-normal text-slate-400">/ month</span></div>
+              <div className="text-4xl font-black">₦72,000 <span className="text-sm font-normal text-slate-400">/ month</span></div>
               <p className="text-sm text-slate-400">Perfect for retail scalpers looking to utilize live machine learning indicators on personal accounts.</p>
               <ul className="text-sm text-slate-300 space-y-2 pt-2">
                 <li>• Live SCALP / SWING multi-engine execution</li>
@@ -51,7 +51,7 @@ export default function PricingPage() {
             <div className="absolute top-0 right-0 bg-amber-500 text-slate-950 font-bold text-xxs px-3 py-1 rounded-bl-xl uppercase tracking-widest">Best Value</div>
             <div className="space-y-4">
               <div className="text-xs font-semibold tracking-wider text-amber-400 uppercase">VIP</div>
-              <div className="text-4xl font-black">₦200,000 <span className="text-sm font-normal text-slate-400">/ quarter</span></div>
+              <div className="text-4xl font-black">₦800,000 <span className="text-sm font-normal text-slate-400">/ quarter</span></div>
               <p className="text-sm text-slate-400">Built for serious algorithmic traders requiring priority support, custom indicators, and multi-account management.</p>
               <ul className="text-sm text-slate-300 space-y-2 pt-2">
                 <li>• Everything in PRO tier</li>
@@ -75,7 +75,7 @@ export default function PricingPage() {
           <div className="p-8 rounded-2xl border border-indigo-500/40 bg-indigo-950/20 backdrop-blur-md flex flex-col justify-between space-y-6">
             <div className="space-y-4">
               <div className="text-xs font-semibold tracking-wider text-indigo-400 uppercase">ENTERPRISE</div>
-              <div className="text-4xl font-black">₦300,000 <span className="text-sm font-normal text-slate-400">/ year</span></div>
+              <div className="text-4xl font-black">₦1,800,000 <span className="text-sm font-normal text-slate-400">/ year</span></div>
               <p className="text-sm text-slate-400">Built for institutional desks and fund managers requiring white-glove onboarding, SLA guarantees, and dedicated infrastructure.</p>
               <ul className="text-sm text-slate-300 space-y-2 pt-2">
                 <li>• Everything in VIP tier</li>
@@ -101,7 +101,9 @@ export default function PricingPage() {
         {/* Footer Note */}
         <div className="text-center pt-8">
           <p className="text-xs text-slate-500 max-w-2xl mx-auto">
-            All payments securely processed via Paystack. License keys are generated instantly upon successful payment and delivered via email & dashboard.
+            All payments securely processed via Selar. License keys are generated instantly upon successful payment and delivered via email & dashboard.
+            <br />
+            <span className="text-cyan-400">Note: Enter the exact email used at Selar checkout in the dashboard's "Recover / Retrieve License Key" widget (or check your redirect) right after payment.</span>
             <a href="/dashboard" className="text-cyan-400 hover:underline ml-1">Manage your license →</a>
           </p>
         </div>
