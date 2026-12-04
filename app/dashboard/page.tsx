@@ -4,6 +4,7 @@ import React, { useEffect, useState } from 'react';
 import { DashboardCards } from '@/components/dashboard/DashboardCards';
 import { EquityCurve } from '@/components/charts/EquityCurve';
 import { SignalFeed } from '@/components/trading/SignalFeed';
+import { LicenseRecoveryModal } from '@/components/LicenseRecoveryModal';
 
 const DEFAULT_MAIN_4 = ["EURUSD", "GBPUSD", "USDJPY", "XAUUSD"];
 
@@ -28,6 +29,7 @@ export default function SubscriberUserDashboard() {
   const [authError, setAuthError] = useState<boolean>(false);
   const [licenseError, setLicenseError] = useState<string>("");
   const [cmdPending, setCmdPending] = useState<string>("");
+  const [showRecoveryModal, setShowRecoveryModal] = useState<boolean>(false);
   const [paymentConfirmed, setPaymentConfirmed] = useState<{ licenseKey: string; tier: string } | null>(null);
   const [isVerifyingPayment, setIsVerifyingPayment] = useState<boolean>(false);
 
@@ -254,12 +256,26 @@ export default function SubscriberUserDashboard() {
                 className="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-slate-100"
               />
               {licenseError && <p className="text-xs text-rose-400 mt-1">{licenseError}</p>}
+              <button
+                type="button"
+                onClick={() => setShowRecoveryModal(true)}
+                className="text-xs text-cyan-400 hover:text-cyan-300 mt-1 underline"
+              >
+                Forgot License Key? Recover via Email
+              </button>
             </div>
           </div>
           <button type="submit" className="w-full py-2.5 rounded-xl bg-cyan-500 text-slate-950 font-bold text-sm">
             Unlock Portal
           </button>
         </form>
+
+        {/* License Recovery Modal */}
+        <LicenseRecoveryModal
+          isOpen={showRecoveryModal}
+          onClose={() => setShowRecoveryModal(false)}
+          onRecovered={(key) => setLicenseKeyInput(key)}
+        />
         </div>
       </main>
     );
