@@ -12,7 +12,7 @@ export default function LandingPageHero() {
       {/* Main Container Hero Typography */}
       <div className="max-w-4xl text-center z-10 space-y-6">
         <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full border border-cyan-500/30 bg-cyan-950/40 text-cyan-400 text-xs font-medium tracking-wide backdrop-blur-md">
-          âš¡ SYSTEM INITIALISED: AEGIS SCALP V2 LIVE
+          ⚡ SYSTEM INITIALISED: AEGIS SCALP V2 LIVE
         </div>
 
         <h1 className="text-5xl md:text-7xl font-extrabold tracking-tight bg-gradient-to-b from-white to-slate-400 bg-clip-text text-transparent leading-tight">

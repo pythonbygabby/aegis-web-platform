@@ -95,7 +95,7 @@ export default function EulaPage() {
           <section>
             <h2 className="text-xl font-bold text-cyan-400 mb-4">5. Trading Risk Acknowledgment</h2>
             <div className="p-4 rounded-xl border border-amber-500/40 bg-amber-500/10 text-amber-400 space-y-3">
-              <p className="font-bold">âš ï¸ CRITICAL RISK ACKNOWLEDGMENT</p>
+              <p className="font-bold">⚠️ CRITICAL RISK ACKNOWLEDGMENT</p>
               <p className="text-sm">
                 By using this Software, you acknowledge that trading financial instruments (Forex, CFDs, Metals)
                 involves substantial risk of loss and is not suitable for all investors. The Software provides
