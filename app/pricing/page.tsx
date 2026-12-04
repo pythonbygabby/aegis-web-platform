@@ -1,4 +1,4 @@
-﻿import Link from "next/link";
+import Link from "next/link";
 import React from 'react';
 
 const PRO_URL = process.env.NEXT_PUBLIC_SELAR_PRO_URL || 'https://selar.com/pg97z373m6';
@@ -8,7 +8,7 @@ const ENTERPRISE_URL = process.env.NEXT_PUBLIC_SELAR_ENTERPRISE_URL || 'https://
 export default function PricingPage() {
   return (
     <main className="min-h-screen bg-slate-950 text-slate-100 flex flex-col items-center justify-center px-6 relative overflow-hidden py-12">
-      {/* "â† Home" Link at Top-Left */}
+      {/* "← Home" Link at Top-Left */}
       <Link href="/" className="fixed top-6 left-6 z-20 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900/50 hover:bg-slate-800/50 border border-slate-800 text-slate-400 hover:text-cyan-400 text-xs font-medium transition backdrop-blur-sm">
         <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
           <path d="M19 12H5M12 19l-7-7 7-7" />
@@ -35,13 +35,13 @@ export default function PricingPage() {
           <div className="p-8 rounded-2xl border border-slate-800 bg-slate-900/40 backdrop-blur-md flex flex-col justify-between space-y-6 hover:border-slate-700 transition">
             <div className="space-y-4">
               <div className="text-xs font-semibold tracking-wider text-emerald-400 uppercase">PRO</div>
-              <div className="text-4xl font-black">â‚¦72,000 <span className="text-sm font-normal text-slate-400">/ month</span></div>
+              <div className="text-4xl font-black">₦72,000 <span className="text-sm font-normal text-slate-400">/ month</span></div>
               <p className="text-sm text-slate-400">Perfect for retail scalpers looking to utilize live machine learning indicators on personal accounts.</p>
               <ul className="text-sm text-slate-300 space-y-2 pt-2">
-                <li>â€¢ Live SCALP / SWING multi-engine execution</li>
-                <li>â€¢ XGBoost Sunday optimization tuning scripts</li>
-                <li>â€¢ Local hardware-locked AES encryption security</li>
-                <li>â€¢ Real-time equity curve & signal validation feed</li>
+                <li>• Live SCALP / SWING multi-engine execution</li>
+                <li>• XGBoost Sunday optimization tuning scripts</li>
+                <li>• Local hardware-locked AES encryption security</li>
+                <li>• Real-time equity curve & signal validation feed</li>
               </ul>
             </div>
             <a
@@ -59,14 +59,14 @@ export default function PricingPage() {
             <div className="absolute top-0 right-0 bg-amber-500 text-slate-950 font-bold text-xxs px-3 py-1 rounded-bl-xl uppercase tracking-widest">Best Value</div>
             <div className="space-y-4">
               <div className="text-xs font-semibold tracking-wider text-amber-400 uppercase">VIP</div>
-              <div className="text-4xl font-black">â‚¦800,000 <span className="text-sm font-normal text-slate-400">/ quarter</span></div>
+              <div className="text-4xl font-black">₦700,000 <span className="text-sm font-normal text-slate-400">/ quarter</span></div>
               <p className="text-sm text-slate-400">Built for serious algorithmic traders requiring priority support, custom indicators, and multi-account management.</p>
               <ul className="text-sm text-slate-300 space-y-2 pt-2">
-                <li>â€¢ Everything in PRO tier</li>
-                <li>â€¢ Priority Discord technical analyst support</li>
-                <li>â€¢ Custom indicator mapping & raw source access</li>
-                <li>â€¢ Unlimited concurrent broker multi-account links</li>
-                <li>â€¢ Advanced risk management dashboard</li>
+                <li>• Everything in PRO tier</li>
+                <li>• Priority Discord technical analyst support</li>
+                <li>• Custom indicator mapping & raw source access</li>
+                <li>• Unlimited concurrent broker multi-account links</li>
+                <li>• Advanced risk management dashboard</li>
               </ul>
             </div>
             <a
@@ -83,15 +83,15 @@ export default function PricingPage() {
           <div className="p-8 rounded-2xl border border-indigo-500/40 bg-indigo-950/20 backdrop-blur-md flex flex-col justify-between space-y-6">
             <div className="space-y-4">
               <div className="text-xs font-semibold tracking-wider text-indigo-400 uppercase">ENTERPRISE</div>
-              <div className="text-4xl font-black">â‚¦1,800,000 <span className="text-sm font-normal text-slate-400">/ year</span></div>
+              <div className="text-4xl font-black">₦1,800,000 <span className="text-sm font-normal text-slate-400">/ year</span></div>
               <p className="text-sm text-slate-400">Built for institutional desks and fund managers requiring white-glove onboarding, SLA guarantees, and dedicated infrastructure.</p>
               <ul className="text-sm text-slate-300 space-y-2 pt-2">
-                <li>â€¢ Everything in VIP tier</li>
-                <li>â€¢ Dedicated onboarding & white-glove setup</li>
-                <li>â€¢ SLA-backed uptime & priority bug fixes</li>
-                <li>â€¢ Dedicated infrastructure & co-location options</li>
-                <li>â€¢ Custom strategy development & backtesting</li>
-                <li>â€¢ Direct line to core engineering team</li>
+                <li>• Everything in VIP tier</li>
+                <li>• Dedicated onboarding & white-glove setup</li>
+                <li>• SLA-backed uptime & priority bug fixes</li>
+                <li>• Dedicated infrastructure & co-location options</li>
+                <li>• Custom strategy development & backtesting</li>
+                <li>• Direct line to core engineering team</li>
               </ul>
             </div>
             <a

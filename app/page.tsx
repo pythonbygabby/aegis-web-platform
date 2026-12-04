@@ -1,4 +1,4 @@
-﻿import React from 'react';
+import React from 'react';
 import Link from 'next/link'; // Native routing tag dependency
 
 export default function LandingPageHero() {
@@ -74,7 +74,7 @@ export default function LandingPageHero() {
           </div>
         </div>
         <div className="mt-8 pt-6 border-t border-slate-800 text-center text-xs text-slate-500">
-          Â© 2026 AEGIS AI Trader. All rights reserved.
+          © 2026 AEGIS AI Trader. All rights reserved.
         </div>
       </div>
     </footer>
