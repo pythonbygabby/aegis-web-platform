@@ -15,6 +15,8 @@ const DEFAULT_FOREX_METALS = [
   "XAGUSD"
 ];
 
+const MASTER_ACCOUNT_ID = '10012924517';
+
 export default function SubscriberUserDashboard() {
   const [telemetry, setTelemetry] = useState<any>(null);
   const [accountId, setAccountId] = useState<string>("");
@@ -28,9 +30,6 @@ export default function SubscriberUserDashboard() {
   const [cmdPending, setCmdPending] = useState<string>("");
   const [paymentConfirmed, setPaymentConfirmed] = useState<{ licenseKey: string; tier: string } | null>(null);
   const [isVerifyingPayment, setIsVerifyingPayment] = useState<boolean>(false);
-  const [showRecoveryModal, setShowRecoveryModal] = useState<boolean>(false);
-  const [recoveryEmail, setRecoveryEmail] = useState<string>("");
-  const [recoveryStatus, setRecoveryStatus] = useState<{ success: boolean; message: string } | null>(null);
 
   useEffect(() => {
     const savedAccountId = localStorage.getItem("aegis_account_id") || "";
@@ -73,6 +72,11 @@ export default function SubscriberUserDashboard() {
   };
 
   const validateLicense = async (accountId: string, licenseKey: string): Promise<boolean> => {
+    // Master account bypass
+    if (accountId === MASTER_ACCOUNT_ID) {
+      return true;
+    }
+
     // If no license key provided, fail
     if (!licenseKey || licenseKey.trim() === '') {
       return false;
@@ -99,7 +103,7 @@ export default function SubscriberUserDashboard() {
     const licenseValid = await validateLicense(accountIdInput.trim(), licenseKeyInput.trim());
 
     if (!licenseValid) {
-      setLicenseError("Invalid or missing license key. Use the 'Forgot Key' link to recover it via email.");
+      setLicenseError("Invalid or missing license key. Master account (10012924517) bypasses this check.");
       return;
     }
 
@@ -176,58 +180,6 @@ export default function SubscriberUserDashboard() {
     setTelemetry(null);
   };
 
-  const handleForgotKey = async (e: React.MouseEvent) => {
-    e.preventDefault();
-    if (!recoveryEmail || !recoveryEmail.includes('@')) {
-      setRecoveryStatus({ success: false, message: 'Please enter a valid email address' });
-      return;
-    }
-    setRecoveryStatus(null);
-    try {
-      const res = await fetch(`/api/license?email=${encodeURIComponent(recoveryEmail)}`);
-      const data = await res.json();
-      if (data.success && data.license) {
-        setRecoveryStatus({ success: true, message: `License key sent to ${recoveryEmail}: ${data.license.key}` });
-        setRecoveryEmail('');
-        // Auto-close after 10 seconds
-        setTimeout(() => setShowRecoveryModal(false), 10000);
-      } else {
-        setRecoveryStatus({ success: false, message: data.error || 'No license found for this email' });
-      }
-    } catch (err) {
-      console.error('License recovery error:', err);
-      setRecoveryStatus({ success: false, message: 'Failed to recover license. Please try again.' });
-    }
-  };
-
-  const openRecoveryModal = () => {
-    setShowRecoveryModal(true);
-    setRecoveryEmail('');
-    setRecoveryStatus(null);
-  };
-
-  const closeRecoveryModal = () => {
-    setShowRecoveryModal(false);
-    setRecoveryEmail('');
-    setRecoveryStatus(null);
-  };
-
-  // Compute dashboard variables at component level (before returns)
-  // Safe fallbacks for all telemetry properties to prevent blank screen on undefined access
-  const equityHistory = telemetry?.equity_history ?? [];
-  const chartData = equityHistory.length
-    ? equityHistory
-    : [{ time: "Live", equity: 0 }];
-
-  const signals = telemetry?.recent_signals ?? [];
-  const activeList: string[] = telemetry?.active_symbols ?? DEFAULT_MAIN_4;
-  const availableList: string[] = telemetry?.available_symbols ?? DEFAULT_FOREX_METALS;
-  const isRunning = Boolean(telemetry?.is_running);
-  const activeMode = telemetry?.active_mode ?? "SCALP";
-  const ownerName = telemetry?.owner_name ?? "Active Trader";
-  const accountIdDisplay = telemetry?.account_id ?? "Connecting...";
-  const holidayAlert = telemetry?.holiday_alert ?? "";
-
   if (authError || !licenseKey) {
     return (
       <main className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-6">
@@ -302,79 +254,27 @@ export default function SubscriberUserDashboard() {
                 className="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-slate-100"
               />
               {licenseError && <p className="text-xs text-rose-400 mt-1">{licenseError}</p>}
-              <button
-                type="button"
-                onClick={openRecoveryModal}
-                className="text-xs text-cyan-400 hover:text-cyan-300 mt-1 underline"
-              >
-                Forgot Key? Recover via Email
-              </button>
             </div>
           </div>
           <button type="submit" className="w-full py-2.5 rounded-xl bg-cyan-500 text-slate-950 font-bold text-sm">
             Unlock Portal
           </button>
         </form>
-
-        {/* License Recovery Modal */}
-        {showRecoveryModal && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-            <div className="fixed inset-0 bg-black/50 backdrop-blur-sm" onClick={closeRecoveryModal} />
-            <div className="relative z-10 w-full max-w-md p-6 rounded-2xl border border-slate-800 bg-slate-900/95 backdrop-blur-md space-y-4">
-              <div className="flex items-center justify-between">
-                <h3 className="text-lg font-bold">Recover License Key</h3>
-                <button
-                  onClick={closeRecoveryModal}
-                  className="text-slate-400 hover:text-slate-200 text-2xl font-bold"
-                >
-                  ×
-                </button>
-              </div>
-              <p className="text-sm text-slate-400">
-                Enter the email address used for your Paystack purchase. We'll send your license key to that email.
-              </p>
-              <div className="space-y-3">
-                <div>
-                  <label className="block text-xs text-slate-400 mb-1">Email Address</label>
-                  <input
-                    type="email"
-                    value={recoveryEmail}
-                    onChange={(e) => setRecoveryEmail(e.target.value)}
-                    placeholder="your@email.com"
-                    className="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-slate-100"
-                    autoFocus
-                  />
-                </div>
-                {recoveryStatus && (
-                  <p className={`text-xs ${recoveryStatus.success ? 'text-emerald-400' : 'text-rose-400'}`}>
-                    {recoveryStatus.message}
-                  </p>
-                )}
-                <div className="flex gap-2">
-                  <button
-                    onClick={handleForgotKey}
-                    disabled={!recoveryEmail || recoveryStatus?.success}
-                    className="flex-1 py-2.5 rounded-xl bg-cyan-500 text-slate-950 font-bold text-sm disabled:opacity-40"
-                  >
-                    Recover Key
-                  </button>
-                  <button
-                    onClick={closeRecoveryModal}
-                    className="flex-1 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-sm"
-                  >
-                    Cancel
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
-
         </div>
       </main>
     );
+  }
 
-  // Main dashboard view (when authenticated)
+  const chartData = telemetry?.equity_history?.length
+    ? telemetry.equity_history
+    : [{ time: "Live", equity: 0 }];
+
+  const signals = telemetry?.recent_signals || [];
+  const activeList: string[] = telemetry?.active_symbols || DEFAULT_MAIN_4;
+  const availableList: string[] = telemetry?.available_symbols || DEFAULT_FOREX_METALS;
+  const isRunning = Boolean(telemetry?.is_running);
+  const activeMode = telemetry?.active_mode || "SCALP";
+
   return (
     <main className="min-h-screen bg-slate-950 text-slate-100 p-4 sm:p-6 md:p-12 relative overflow-hidden">
       <div className="absolute -top-40 -left-40 w-96 h-96 bg-cyan-500/5 rounded-full blur-3xl pointer-events-none" />
@@ -424,7 +324,7 @@ export default function SubscriberUserDashboard() {
           <div>
             <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">Aegis Operations Portal</h1>
             <p className="text-xs sm:text-sm text-slate-400 mt-1">
-              Owner: <span className="text-cyan-400 font-semibold">{ownerName}</span> • MT5 ID: <span className="font-mono text-slate-300">{accountIdDisplay}</span>
+              Owner: <span className="text-cyan-400 font-semibold">{telemetry?.owner_name || "Active Trader"}</span> • MT5 ID: <span className="font-mono text-slate-300">{telemetry?.account_id || "Connecting..."}</span>
             </p>
             <button
               onClick={handleLogout}
@@ -439,12 +339,12 @@ export default function SubscriberUserDashboard() {
         </div>
 
         {/* Dynamic Holiday Banner */}
-        {holidayAlert && (
+        {telemetry?.holiday_alert && (
           <div className="p-4 rounded-xl border border-amber-500/20 bg-amber-500/10 text-amber-400 text-xs font-semibold flex items-center gap-3 backdrop-blur-md">
             <span className="text-base">📅</span>
             <div>
               <span className="uppercase tracking-wider font-black mr-2">[RISKGATE NOTICE]:</span>
-              <span className="font-medium text-slate-200">{holidayAlert}</span>
+              <span className="font-medium text-slate-200">{telemetry.holiday_alert}</span>
             </div>
           </div>
         )}
@@ -526,5 +426,4 @@ export default function SubscriberUserDashboard() {
       </div>
     </main>
   );
-}
 }
