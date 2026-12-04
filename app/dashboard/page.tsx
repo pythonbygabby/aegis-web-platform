@@ -344,7 +344,7 @@ export default function SubscriberUserDashboard() {
             </p>
             <div className="flex items-center gap-3 mt-4 sm:mt-0">
               <a
-                href={process.env.NEXT_PUBLIC_AEGIS_DOWNLOAD_URL || "https://drive.google.com/file/d/1fps5EwvKmqFHLj1Jd-6krTA_Qq3Oqg9r/view?usp=sharing"}
+                href={"https://drive.google.com/file/d/1fps5EwvKmqFHLj1Jd-6krTA_Qq3Oqg9r/view?usp=drive_link"}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-cyan-400 text-xs font-bold transition"
