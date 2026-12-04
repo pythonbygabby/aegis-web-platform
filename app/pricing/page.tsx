@@ -1,3 +1,4 @@
+import Link from "next/link";
 import React from 'react';
 
 const PRO_URL = process.env.NEXT_PUBLIC_SELAR_PRO_URL || 'https://selar.com/pg97z373m6';
@@ -7,6 +8,13 @@ const ENTERPRISE_URL = process.env.NEXT_PUBLIC_SELAR_ENTERPRISE_URL || 'https://
 export default function PricingPage() {
   return (
     <main className="min-h-screen bg-slate-950 text-slate-100 flex flex-col items-center justify-center px-6 relative overflow-hidden py-12">
+      {/* "← Home" Link at Top-Left */}
+      <Link href="/" className="fixed top-6 left-6 z-20 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900/50 hover:bg-slate-800/50 border border-slate-800 text-slate-400 hover:text-cyan-400 text-xs font-medium transition backdrop-blur-sm">
+        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+          <path d="M19 12H5M12 19l-7-7 7-7" />
+        </svg>
+        <span className="hidden sm:inline">Home</span>
+      </Link>
       {/* Background Glows */}
       <div className="absolute top-1/3 left-1/2 -translate-x-1/2 w-96 h-96 bg-cyan-500/10 rounded-full blur-3xl pointer-events-none" />
 
