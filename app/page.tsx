@@ -39,6 +39,14 @@ export default function LandingPageHero() {
           >
             View Pricing Tiers
           </Link>
+          <a
+            href={process.env.NEXT_PUBLIC_AEGIS_DOWNLOAD_URL || "https://google.com"}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center justify-center gap-2 rounded-lg border border-cyan-500/40 bg-cyan-500/10 px-6 py-3.5 text-sm font-semibold text-cyan-300 transition hover:bg-cyan-500/20"
+          >
+            Download AEGIS.exe (Windows)
+          </a>
         </div>
       </div>
     </main>
