@@ -213,15 +213,20 @@ export default function SubscriberUserDashboard() {
   };
 
   // Compute dashboard variables at component level (before returns)
-  const chartData = telemetry?.equity_history?.length
-    ? telemetry.equity_history
+  // Safe fallbacks for all telemetry properties to prevent blank screen on undefined access
+  const equityHistory = telemetry?.equity_history ?? [];
+  const chartData = equityHistory.length
+    ? equityHistory
     : [{ time: "Live", equity: 0 }];
 
-  const signals = telemetry?.recent_signals || [];
-  const activeList: string[] = telemetry?.active_symbols || DEFAULT_MAIN_4;
-  const availableList: string[] = telemetry?.available_symbols || DEFAULT_FOREX_METALS;
+  const signals = telemetry?.recent_signals ?? [];
+  const activeList: string[] = telemetry?.active_symbols ?? DEFAULT_MAIN_4;
+  const availableList: string[] = telemetry?.available_symbols ?? DEFAULT_FOREX_METALS;
   const isRunning = Boolean(telemetry?.is_running);
-  const activeMode = telemetry?.active_mode || "SCALP";
+  const activeMode = telemetry?.active_mode ?? "SCALP";
+  const ownerName = telemetry?.owner_name ?? "Active Trader";
+  const accountIdDisplay = telemetry?.account_id ?? "Connecting...";
+  const holidayAlert = telemetry?.holiday_alert ?? "";
 
   if (authError || !licenseKey) {
     return (
@@ -419,7 +424,7 @@ export default function SubscriberUserDashboard() {
           <div>
             <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">Aegis Operations Portal</h1>
             <p className="text-xs sm:text-sm text-slate-400 mt-1">
-              Owner: <span className="text-cyan-400 font-semibold">{telemetry?.owner_name || "Active Trader"}</span> • MT5 ID: <span className="font-mono text-slate-300">{telemetry?.account_id || "Connecting..."}</span>
+              Owner: <span className="text-cyan-400 font-semibold">{ownerName}</span> • MT5 ID: <span className="font-mono text-slate-300">{accountIdDisplay}</span>
             </p>
             <button
               onClick={handleLogout}
@@ -434,12 +439,12 @@ export default function SubscriberUserDashboard() {
         </div>
 
         {/* Dynamic Holiday Banner */}
-        {telemetry?.holiday_alert && (
+        {holidayAlert && (
           <div className="p-4 rounded-xl border border-amber-500/20 bg-amber-500/10 text-amber-400 text-xs font-semibold flex items-center gap-3 backdrop-blur-md">
             <span className="text-base">📅</span>
             <div>
               <span className="uppercase tracking-wider font-black mr-2">[RISKGATE NOTICE]:</span>
-              <span className="font-medium text-slate-200">{telemetry.holiday_alert}</span>
+              <span className="font-medium text-slate-200">{holidayAlert}</span>
             </div>
           </div>
         )}
