@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import React from 'react';
 import Link from 'next/link';
@@ -6,7 +6,7 @@ import Link from 'next/link';
 export default function PrivacyPage() {
   return (
     <main className="min-h-screen bg-slate-950 text-slate-100 p-4 sm:p-6 md:p-12 relative overflow-hidden">
-      {/* "← Home" Link at Top-Left */}
+      {/* "â† Home" Link at Top-Left */}
       <Link href="/" className="fixed top-6 left-6 z-20 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900/50 hover:bg-slate-800/50 border border-slate-800 text-slate-400 hover:text-cyan-400 text-xs font-medium transition backdrop-blur-sm">
         <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
           <path d="M19 12H5M12 19l-7-7 7-7" />
@@ -60,8 +60,8 @@ export default function PrivacyPage() {
           <section>
             <h2 className="text-xl font-bold text-cyan-400 mb-4">2.1 Payment Information</h2>
             <p className="text-slate-300 leading-relaxed">
-              Payments are processed by <strong>Paystack</strong>. We do not store full credit card numbers, CVV codes, or bank details.
-              Paystack provides us with transaction reference, amount, email, and subscription metadata only.
+              Payments are processed by <strong>Selar</strong>. We do not store full credit card numbers, CVV codes, or bank details.
+              Selar provides us with transaction reference, amount, email, and subscription metadata only.
             </p>
           </section>
 
@@ -71,7 +71,7 @@ export default function PrivacyPage() {
               <li>Provision and management of your license subscription</li>
               <li>Delivery of trading signals, telemetry, and AI analysis</li>
               <li>License binding to MT5 account and portal authentication</li>
-              <li>Payment processing and subscription management via Paystack</li>
+              <li>Payment processing and subscription management via Selar</li>
               <li>Account recovery via email (license key delivery)</li>
               <li>Security monitoring, fraud prevention, abuse detection</li>
               <li>Legal compliance, regulatory reporting, dispute resolution</li>
@@ -85,7 +85,7 @@ export default function PrivacyPage() {
               We do not sell your personal information. We share data only as follows:
             </p>
             <ul className="list-disc list-inside text-slate-300 space-y-2">
-              <li><strong>Paystack:</strong> Payment processing, subscription management</li>
+              <li><strong>Selar:</strong> Payment processing, subscription management</li>
               <li><strong>NVIDIA NIM API:</strong> AI signal analysis (anonymized, no PII)</li>
               <li><strong>MetaTrader 5:</strong> Trade execution, account info (via your local MT5 terminal)</li>
               <li><strong>Legal authorities:</strong> When required by law, court order, or regulatory request</li>
@@ -178,3 +178,4 @@ export default function PrivacyPage() {
     </main>
   );
 }
+

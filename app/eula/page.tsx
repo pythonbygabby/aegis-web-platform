@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import React from 'react';
 import Link from 'next/link';
@@ -6,7 +6,7 @@ import Link from 'next/link';
 export default function EulaPage() {
   return (
     <main className="min-h-screen bg-slate-950 text-slate-100 p-4 sm:p-6 md:p-12 relative overflow-hidden">
-      {/* "← Home" Link at Top-Left */}
+      {/* "â† Home" Link at Top-Left */}
       <Link href="/" className="fixed top-6 left-6 z-20 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900/50 hover:bg-slate-800/50 border border-slate-800 text-slate-400 hover:text-cyan-400 text-xs font-medium transition backdrop-blur-sm">
         <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
           <path d="M19 12H5M12 19l-7-7 7-7" />
@@ -78,16 +78,16 @@ export default function EulaPage() {
           <section>
             <h2 className="text-xl font-bold text-cyan-400 mb-4">4. Subscription and Fees</h2>
             <p className="text-slate-300 leading-relaxed">
-              Access requires a valid paid subscription through Paystack. Subscription tiers:
+              Access requires a valid paid subscription through Selar. Subscription tiers:
             </p>
             <ul className="list-disc list-inside text-slate-300 space-y-2 mt-2">
-              <li><strong>PRO:</strong> ₦50,000/month — Core features, standard support</li>
-              <li><strong>VIP:</strong> ₦200,000/quarter — Priority support, custom indicators, multi-account</li>
-              <li><strong>ENTERPRISE:</strong> ₦300,000/year — Dedicated infrastructure, SLA, custom development</li>
+              <li><strong>PRO:</strong> â‚¦50,000/month â€” Core features, standard support</li>
+              <li><strong>VIP:</strong> â‚¦200,000/quarter â€” Priority support, custom indicators, multi-account</li>
+              <li><strong>ENTERPRISE:</strong> â‚¦300,000/year â€” Dedicated infrastructure, SLA, custom development</li>
             </ul>
             <p className="text-slate-300 leading-relaxed mt-4">
               Subscriptions auto-renew unless cancelled before the renewal date. Fees are non-refundable except
-              as required by applicable law or Paystack's refund policy. Price changes will be communicated
+              as required by applicable law or Selar's refund policy. Price changes will be communicated
               30 days in advance.
             </p>
           </section>
@@ -95,7 +95,7 @@ export default function EulaPage() {
           <section>
             <h2 className="text-xl font-bold text-cyan-400 mb-4">5. Trading Risk Acknowledgment</h2>
             <div className="p-4 rounded-xl border border-amber-500/40 bg-amber-500/10 text-amber-400 space-y-3">
-              <p className="font-bold">⚠️ CRITICAL RISK ACKNOWLEDGMENT</p>
+              <p className="font-bold">âš ï¸ CRITICAL RISK ACKNOWLEDGMENT</p>
               <p className="text-sm">
                 By using this Software, you acknowledge that trading financial instruments (Forex, CFDs, Metals)
                 involves substantial risk of loss and is not suitable for all investors. The Software provides
@@ -218,9 +218,10 @@ export default function EulaPage() {
         </div>
 
         <div className="text-center text-sm text-slate-500">
-          <p>AEGIS AI Trading — End User License Agreement v1.0</p>
+          <p>AEGIS AI Trading â€” End User License Agreement v1.0</p>
         </div>
       </div>
     </main>
   );
 }
+

@@ -1,4 +1,4 @@
-import React from 'react';
+﻿import React from 'react';
 import Link from 'next/link'; // Native routing tag dependency
 
 export default function LandingPageHero() {
@@ -12,7 +12,7 @@ export default function LandingPageHero() {
       {/* Main Container Hero Typography */}
       <div className="max-w-4xl text-center z-10 space-y-6">
         <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full border border-cyan-500/30 bg-cyan-950/40 text-cyan-400 text-xs font-medium tracking-wide backdrop-blur-md">
-          ⚡ SYSTEM INITIALISED: AEGIS SCALP V2 LIVE
+          âš¡ SYSTEM INITIALISED: AEGIS SCALP V2 LIVE
         </div>
 
         <h1 className="text-5xl md:text-7xl font-extrabold tracking-tight bg-gradient-to-b from-white to-slate-400 bg-clip-text text-transparent leading-tight">
@@ -74,10 +74,11 @@ export default function LandingPageHero() {
           </div>
         </div>
         <div className="mt-8 pt-6 border-t border-slate-800 text-center text-xs text-slate-500">
-          © 2026 AEGIS AI Trader. All rights reserved.
+          Â© 2026 AEGIS AI Trader. All rights reserved.
         </div>
       </div>
     </footer>
     </>
   );
 }
+
