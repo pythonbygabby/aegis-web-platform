@@ -203,8 +203,8 @@ export default function EulaPage() {
             <h2 className="text-xl font-bold text-cyan-400 mb-4">13. Contact</h2>
             <p className="text-slate-300 leading-relaxed">
               For questions about this Agreement, contact us at
-              <a href="mailto:legal@aegis-ai-trading.com" className="text-cyan-400 hover:underline">
-                legal@aegis-ai-trading.com
+              <a href="mailto:gabriel.etok14@gmail.com" className="text-cyan-400 hover:underline">
+                gabriel.etok14@gmail.com
               </a>.
             </p>
           </section>

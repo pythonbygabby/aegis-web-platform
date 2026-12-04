@@ -130,7 +130,7 @@ export default function PrivacyPage() {
               <li><strong>Objection:</strong> Object to processing for direct marketing</li>
             </ul>
             <p className="text-slate-300 leading-relaxed mt-4">
-              To exercise these rights, contact <a href="mailto:privacy@aegis-ai-trading.com" className="text-cyan-400 hover:underline">privacy@aegis-ai-trading.com</a>
+              To exercise these rights, contact <a href="mailto:gabriel.etok14@gmail.com" className="text-cyan-400 hover:underline">gabriel.etok14@gmail.com</a>
               or use the <a href="/dashboard" className="text-cyan-400 hover:underline">Dashboard</a> account deletion feature.
             </p>
           </section>
@@ -164,8 +164,8 @@ export default function PrivacyPage() {
             <h2 className="text-xl font-bold text-cyan-400 mb-4">11. Contact</h2>
             <p className="text-slate-300 leading-relaxed">
               For privacy inquiries, contact our Data Protection Officer at
-              <a href="mailto:privacy@aegis-ai-trading.com" className="text-cyan-400 hover:underline">
-                privacy@aegis-ai-trading.com
+              <a href="mailto:gabriel.etok14@gmail.com" className="text-cyan-400 hover:underline">
+                gabriel.etok14@gmail.com
               </a>.
             </p>
           </section>

@@ -68,8 +68,8 @@ export default function LandingPageHero() {
           <div className="space-y-3">
             <h3 className="text-xs font-bold uppercase tracking-wider text-slate-300">Contact</h3>
             <ul className="space-y-2 text-xs text-slate-400">
-              <li><a href="mailto:legal@aegis-ai-trading.com" className="hover:text-cyan-400 transition">legal@aegis-ai-trading.com</a></li>
-              <li><a href="mailto:privacy@aegis-ai-trading.com" className="hover:text-cyan-400 transition">privacy@aegis-ai-trading.com</a></li>
+              <li><a href="mailto:gabriel.etok14@gmail.com" className="hover:text-cyan-400 transition">gabriel.etok14@gmail.com</a></li>
+              <li><a href="mailto:gabriel.etok14@gmail.com" className="hover:text-cyan-400 transition">gabriel.etok14@gmail.com</a></li>
             </ul>
           </div>
         </div>
