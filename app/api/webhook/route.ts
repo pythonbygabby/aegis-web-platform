@@ -41,7 +41,7 @@ export async function POST(request: NextRequest) {
   if (webhookSecret) {
     const expectedSecret = SELAR_WEBHOOK_SECRET || MASTER_LICENSE_KEY || '';
     if (!expectedSecret) {
-      return NextResponse.json({ error: 'Webhook secret not configured' }, { status: 500 });
+      return NextResponse.json({ error: 'Webhook secret not configured on server' }, { status: 500 });
     }
 
     // Timing-safe comparison for webhook secret
@@ -59,45 +59,85 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Invalid webhook secret' }, { status: 401 });
     }
 
+    // Parse the already-read payload instead of reading request again
+    let data: any;
     try {
-      const data = JSON.parse(await request.text());
-      console.log('[WEBHOOK] Simple secret auth - processing plain JSON payload');
+      data = JSON.parse(rawPayload);
+    } catch (parseErr) {
+      console.error('[WEBHOOK] Failed to parse JSON payload:', parseErr);
+      return NextResponse.json({ error: 'Invalid JSON payload' }, { status: 400 });
+    }
 
-      // Expect plain JSON payload: { email, tier, product_name, reference, amount }
-      const { email, tier, product_name, reference, amount } = data;
+    console.log('[WEBHOOK] Simple secret auth - processing plain JSON payload');
 
-      if (!email || !tier || !reference || !amount) {
-        return NextResponse.json({ error: 'Missing required fields: email, tier, product_name, reference, amount' }, { status: 400 });
+    // Expect plain JSON payload: { email, tier, product_name, reference, amount }
+    const { email, tier, product_name, reference, amount } = data;
+
+    // Validate required fields
+    const missingFields: string[] = [];
+    if (!email) missingFields.push('email');
+    if (!tier) missingFields.push('tier');
+    if (!reference) missingFields.push('reference');
+    if (!amount) missingFields.push('amount');
+
+    if (missingFields.length > 0) {
+      return NextResponse.json({
+        error: `Missing required fields: ${missingFields.join(', ')}`
+      }, { status: 400 });
+    }
+
+    // Validate email format
+    if (!email.includes('@')) {
+      return NextResponse.json({ error: 'Invalid email format' }, { status: 400 });
+    }
+
+    // Map tier string to tier constant
+    const tierStr = tier.toUpperCase() as 'PRO' | 'VIP' | 'ENTERPRISE';
+    if (!['PRO', 'VIP', 'ENTERPRISE'].includes(tierStr)) {
+      return NextResponse.json({ error: 'Invalid tier. Must be PRO, VIP, or ENTERPRISE' }, { status: 400 });
+    }
+
+    const licenseKey = generateLicenseKey(tierStr);
+    const normalizedEmail = email.toLowerCase().trim();
+
+    // Parse amount safely
+    let amountNum: number;
+    try {
+      amountNum = parseInt(amount.toString().replace(/[^0-9]/g, '')) * 100; // Convert to kobo
+      if (isNaN(amountNum) || amountNum <= 0) {
+        throw new Error('Invalid amount');
       }
+    } catch {
+      return NextResponse.json({ error: 'Invalid amount format' }, { status: 400 });
+    }
 
-      // Map tier string to tier constant
-      const tierStr = tier.toUpperCase() as 'PRO' | 'VIP' | 'ENTERPRISE';
-      if (!['PRO', 'VIP', 'ENTERPRISE'].includes(tier)) {
-        return NextResponse.json({ error: 'Invalid tier. Must be PRO, VIP, or ENTERPRISE' }, { status: 400 });
-      }
-
-      const licenseKey = generateLicenseKey(tier);
-      const normalizedEmail = email.toLowerCase().trim();
-
+    try {
       // Save license with all indexes
-      await saveLicense(licenseKey, email, tier, {
+      await saveLicense(licenseKey, email, tierStr, {
         reference,
-        amount: parseInt(amount.toString().replace(/[^0-9]/g, '')) * 100, // Convert to kobo
+        amount: amountNum,
         product_name: product_name || 'N/A',
         paidAt: new Date().toISOString(),
       });
 
-      console.log(`[WEBHOOK] License generated: ${licenseKey} for ${normalizedEmail} (${tier})`);
+      console.log(`[WEBHOOK] License generated: ${licenseKey} for ${normalizedEmail} (${tierStr})`);
 
       const license = await getJSON<LicenseData>(`license:${licenseKey}`);
+      if (!license) {
+        console.error('[WEBHOOK] License not found after save:', licenseKey);
+        return NextResponse.json({ error: 'License creation failed - license not found after save' }, { status: 500 });
+      }
+
       return NextResponse.json({ success: true, license: license, created: true });
     } catch (err: any) {
-      console.error('[WEBHOOK] Simple secret error:', err.message);
-      return NextResponse.json({ error: err.message }, { status: 500 });
+      console.error('[WEBHOOK] Simple secret error:', err);
+      // Return 500 only for unexpected server errors, 400 for validation errors
+      const status = err.message.includes('Invalid') || err.message.includes('Missing') ? 400 : 500;
+      return NextResponse.json({ error: err.message }, { status });
     }
   }
 
-  // Original Selar/Paystack webhook handling continues below...
+    // Original Selar/Paystack webhook handling continues below...
   const signature = request.headers.get('x-paystack-signature') || request.headers.get('x-selar-signature') || request.headers.get('x-webhook-signature') || '';
 
   // Determine webhook source (Paystack or Selar)
@@ -117,30 +157,50 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Invalid signature' }, { status: 400 });
     }
 
+    let event: any;
     try {
-      const event = JSON.parse(rawPayload);
-      console.log(`[SELAR] Event received: ${event.event}`);
+      event = JSON.parse(rawPayload);
+    } catch (parseErr) {
+      console.error('[SELAR] Failed to parse JSON payload:', parseErr);
+      return NextResponse.json({ error: 'Invalid JSON payload' }, { status: 400 });
+    }
 
+    console.log(`[SELAR] Event received: ${event?.event ?? 'unknown'}`);
+
+    try {
       // Handle successful charge / order completion
       if (event.event === 'charge.success' || event.event === 'order.completed' || event.event === 'order.paid') {
-        const { license, created } = await provisionLicenseFromSelar(event.data);
+        // Safely access event.data
+        const data = event.data || {};
+        if (!data.customer?.email) {
+          return NextResponse.json({ error: 'Missing customer email in Selar event data' }, { status: 400 });
+        }
+        const { license, created } = await provisionLicenseFromSelar(data);
         console.log(`[SELAR] License ${created ? 'generated' : 'already existed'}: ${license.key} for ${license.email} (${license.tier})`);
       }
 
       // Handle subscription creation
       if (event.event === 'subscription.created' || event.event === 'subscription.activated') {
-        const { license, created } = await provisionLicenseFromSelar(event.data);
+        const data = event.data || {};
+        if (!data.customer?.email) {
+          return NextResponse.json({ error: 'Missing customer email in Selar event data' }, { status: 400 });
+        }
+        const { license, created } = await provisionLicenseFromSelar(data);
         console.log(`[SELAR] Subscription license ${created ? 'generated' : 'already existed'}: ${license.key} for ${license.email} (${license.tier})`);
       }
 
       // Handle subscription cancel/disable/expired
-      if (event.event === 'subscription.cancelled' || event.event === 'subscription.cancelled' || event.event === 'subscription.expired') {
-        const deactivated = await deactivateLicenseByReferenceForSelar(event.data.reference || event.data.id || event.data.reference_id);
+      if (event.event === 'subscription.cancelled' || event.event === 'subscription.disabled' || event.event === 'subscription.expired') {
+        const reference = event.data?.reference || event.data?.id || event.data?.reference_id;
+        if (!reference) {
+          return NextResponse.json({ error: 'Missing reference for subscription cancellation' }, { status: 400 });
+        }
+        const deactivated = await deactivateLicenseByReferenceForSelar(reference);
         if (deactivated) {
-          console.log(`[SELAR] License deactivated for reference: ${event.data.reference || event.data.id || event.data.reference_id}`);
+          console.log(`[SELAR] License deactivated for reference: ${reference}`);
         } else {
           // Fallback: try to find by email
-          const email = event.data.customer?.email;
+          const email = event.data?.customer?.email;
           if (email) {
             console.log(`[SELAR] Attempted to deactivate license for email: ${email}`);
           }
@@ -150,7 +210,9 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ received: true });
     } catch (err: any) {
       console.error(`[SELAR] Webhook error: ${err.message}`);
-      return NextResponse.json({ error: err.message }, { status: 500 });
+      // Return appropriate status code based on error type
+      const status = err.message.includes('Missing') || err.message.includes('Invalid') ? 400 : 500;
+      return NextResponse.json({ error: err.message }, { status });
     }
   }
 
@@ -168,30 +230,55 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Invalid signature' }, { status: 400 });
     }
 
+    let event: any;
     try {
-      const event = JSON.parse(rawPayload);
-      console.log(`[PAYSTACK] Event received: ${event.event}`);
+      event = JSON.parse(rawPayload);
+    } catch (parseErr) {
+      console.error('[PAYSTACK] Failed to parse JSON payload:', parseErr);
+      return NextResponse.json({ error: 'Invalid JSON payload' }, { status: 400 });
+    }
 
+    console.log(`[PAYSTACK] Event received: ${event?.event ?? 'unknown'}`);
+
+    try {
       // Handle successful charge
       if (event.event === 'charge.success') {
-        const { license, created } = await provisionLicenseFromPaystack(event.data);
+        const data = event.data || {};
+        if (!data.customer?.email) {
+          return NextResponse.json({ error: 'Missing customer email in Paystack event data' }, { status: 400 });
+        }
+        if (!data.reference) {
+          return NextResponse.json({ error: 'Missing reference in Paystack event data' }, { status: 400 });
+        }
+        const { license, created } = await provisionLicenseFromPaystack(data);
         console.log(`[PAYSTACK] License ${created ? 'generated' : 'already existed'}: ${license.key} for ${license.email} (${license.tier})`);
       }
 
       // Handle subscription creation
       if (event.event === 'subscription.create' || event.event === 'subscription.not_renew') {
-        const { license, created } = await provisionLicenseFromPaystack(event.data);
+        const data = event.data || {};
+        if (!data.customer?.email) {
+          return NextResponse.json({ error: 'Missing customer email in Paystack event data' }, { status: 400 });
+        }
+        if (!data.reference) {
+          return NextResponse.json({ error: 'Missing reference in Paystack event data' }, { status: 400 });
+        }
+        const { license, created } = await provisionLicenseFromPaystack(data);
         console.log(`[PAYSTACK] Subscription license ${created ? 'generated' : 'already existed'}: ${license.key} for ${license.email} (${license.tier})`);
       }
 
       // Handle subscription disable/cancel
       if (event.event === 'subscription.disable' || event.event === 'subscription.cancel') {
-        const deactivated = await deactivateLicenseByReference(event.data.reference);
+        const reference = event.data?.reference;
+        if (!reference) {
+          return NextResponse.json({ error: 'Missing reference for subscription cancellation' }, { status: 400 });
+        }
+        const deactivated = await deactivateLicenseByReference(reference);
         if (deactivated) {
-          console.log(`[PAYSTACK] License deactivated for reference: ${event.data.reference}`);
+          console.log(`[PAYSTACK] License deactivated for reference: ${reference}`);
         } else {
           // Fallback: try to find by email
-          const email = event.data.customer?.email;
+          const email = event.data?.customer?.email;
           if (email) {
             console.log(`[PAYSTACK] Attempted to deactivate license for email: ${email}`);
           }
@@ -201,7 +288,9 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ received: true });
     } catch (err: any) {
       console.error(`[PAYSTACK] Webhook error: ${err.message}`);
-      return NextResponse.json({ error: err.message }, { status: 500 });
+      // Return appropriate status code based on error type
+      const status = err.message.includes('Missing') || err.message.includes('Invalid') ? 400 : 500;
+      return NextResponse.json({ error: err.message }, { status });
     }
   }
 

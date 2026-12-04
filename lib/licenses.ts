@@ -172,16 +172,31 @@ export async function validateLicenseKey(key: string): Promise<{ valid: boolean;
  * Handles idempotency via reference - returns existing license if reference was already processed
  */
 export async function provisionLicenseFromPaystack(data: any): Promise<{ license: LicenseData; created: boolean }> {
+  // Validate input data
+  if (!data) {
+    throw new Error('Missing Paystack webhook data');
+  }
+
   const email = data.customer?.email;
   const amount = data.amount; // in kobo
   const reference = data.reference;
 
   if (!email) {
-    throw new Error('No customer email in Paystack data');
+    throw new Error('Missing customer email in Paystack data');
   }
 
   if (!reference) {
-    throw new Error('No reference in Paystack data');
+    throw new Error('Missing reference in Paystack data');
+  }
+
+  // Validate email format
+  if (!email.includes('@')) {
+    throw new Error('Invalid email format in Paystack data');
+  }
+
+  // Validate amount
+  if (typeof amount !== 'number' || amount <= 0) {
+    throw new Error('Invalid or missing amount in Paystack data');
   }
 
   // Check idempotency - has this reference already been processed?
@@ -211,7 +226,10 @@ export async function provisionLicenseFromPaystack(data: any): Promise<{ license
   console.log(`[LICENSE] Generated new license: ${licenseKey} for ${normalizedEmail} (${tier})`);
 
   const license = await getJSON<LicenseData>(`license:${licenseKey}`);
-  return { license: license!, created: true };
+  if (!license) {
+    throw new Error('License creation failed - license not found after save');
+  }
+  return { license, created: true };
 }
 
 /**
@@ -231,16 +249,31 @@ export async function deactivateLicenseByReference(reference: string): Promise<b
  * Handles idempotency via reference - returns existing license if reference was already processed
  */
 export async function provisionLicenseFromSelar(data: any): Promise<{ license: LicenseData; created: boolean }> {
+  // Validate input data
+  if (!data) {
+    throw new Error('Missing Selar webhook data');
+  }
+
   const email = data.customer?.email;
   const amount = data.amount; // in kobo
   const reference = data.reference || data.id || data.reference_id;
 
   if (!email) {
-    throw new Error('No customer email in Selar data');
+    throw new Error('Missing customer email in Selar data');
   }
 
   if (!reference) {
-    throw new Error('No reference in Selar data');
+    throw new Error('Missing reference in Selar data');
+  }
+
+  // Validate email format
+  if (!email.includes('@')) {
+    throw new Error('Invalid email format in Selar data');
+  }
+
+  // Validate amount
+  if (typeof amount !== 'number' || amount <= 0) {
+    throw new Error('Invalid or missing amount in Selar data');
   }
 
   // Check idempotency - has this reference already been processed?
@@ -281,7 +314,10 @@ export async function provisionLicenseFromSelar(data: any): Promise<{ license: L
   console.log(`[LICENSE] Generated new license: ${licenseKey} for ${normalizedEmail} (${tierFromProduct})`);
 
   const license = await getJSON<LicenseData>(`license:${licenseKey}`);
-  return { license: license!, created: true };
+  if (!license) {
+    throw new Error('License creation failed - license not found after save');
+  }
+  return { license, created: true };
 }
 
 /**
