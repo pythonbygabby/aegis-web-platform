@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import { DashboardCards } from '@/components/dashboard/DashboardCards';
 import { EquityCurve } from '@/components/charts/EquityCurve';
 import { SignalFeed } from '@/components/trading/SignalFeed';
@@ -61,8 +61,7 @@ export default function SubscriberUserDashboard() {
       if (data.success && data.license) {
         const licenseKey = data.license.key;
         setPaymentConfirmed({ licenseKey: licenseKey, tier: data.license.tier });
-        setLicenseKeyInput(licenseKey); // Pre-fill the license key input
-        // Clean up URL to remove reference parameter
+        setLicenseKeyInput(licenseKey);
         const newUrl = window.location.pathname;
         window.history.replaceState({}, document.title, newUrl);
       }
@@ -74,15 +73,8 @@ export default function SubscriberUserDashboard() {
   };
 
   const validateLicense = async (accountId: string, licenseKey: string): Promise<boolean> => {
-    // Master account bypass
-    if (accountId === MASTER_ACCOUNT_ID) {
-      return true;
-    }
-
-    // If no license key provided, fail
-    if (!licenseKey || licenseKey.trim() === '') {
-      return false;
-    }
+    if (accountId === MASTER_ACCOUNT_ID) return true;
+    if (!licenseKey || licenseKey.trim() === '') return false;
 
     try {
       const res = await fetch('/api/license', {
@@ -101,7 +93,6 @@ export default function SubscriberUserDashboard() {
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    // Validate license before saving
     const licenseValid = await validateLicense(accountIdInput.trim(), licenseKeyInput.trim());
 
     if (!licenseValid) {
@@ -119,39 +110,38 @@ export default function SubscriberUserDashboard() {
     setAuthError(false);
   };
 
-  useEffect(() => {
-    // Only need userPin and licenseKey for authentication
+  const fetchLiveMetrics = useCallback(async () => {
     if (!licenseKey) return;
 
-    const fetchLiveMetrics = async () => {
-      try {
-        const headers: Record<string, string> = {
-          'x-user-pin': userPin,
-          'x-license-key': licenseKey,
-          'x-account-id': accountId
-        };
+    try {
+      const headers: Record<string, string> = {
+        'x-user-pin': userPin,
+        'x-license-key': licenseKey,
+        'x-account-id': accountId
+      };
 
-        const res = await fetch('/api/metrics', { headers });
+      const res = await fetch('/api/metrics', { headers });
 
-        if (res.status === 401) {
-          setAuthError(true);
-          return;
-        }
-        if (res.ok) {
-          setAuthError(false);
-          const data = await res.json();
-          setTelemetry(data);
-          if (!data.pending_command) setCmdPending("");
-        }
-      } catch (err) {
-        // Silent retry
+      if (res.status === 401) {
+        setAuthError(true);
+        return;
       }
-    };
+      if (res.ok) {
+        setAuthError(false);
+        const data = await res.json();
+        setTelemetry(data);
+        if (!data.pending_command) setCmdPending("");
+      }
+    } catch (err) {
+      // Silent retry
+    }
+  }, [userPin, licenseKey, accountId]);
 
+  useEffect(() => {
     fetchLiveMetrics();
     const interval = setInterval(fetchLiveMetrics, 800);
     return () => clearInterval(interval);
-  }, [userPin, licenseKey, accountId]);
+  }, [fetchLiveMetrics]);
 
   const sendRemoteCommand = async (action: "START" | "STOP" | "SET_MODE", mode?: string) => {
     setCmdPending(action === "SET_MODE" ? `Switching to ${mode}...` : `${action} command sent...`);
@@ -166,9 +156,7 @@ export default function SubscriberUserDashboard() {
     await fetch('/api/metrics', {
       method: 'POST',
       headers,
-      body: JSON.stringify({
-        remote_command: { action, mode }
-      })
+      body: JSON.stringify({ remote_command: { action, mode } })
     });
   };
 
@@ -184,18 +172,22 @@ export default function SubscriberUserDashboard() {
 
   if (authError || !licenseKey) {
     return (
-      <main className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-6">
-        <div className="w-full max-w-sm p-6 rounded-2xl border border-slate-800 bg-slate-900/50 space-y-4">
+      <main className="min-h-screen bg-[var(--bg-base)] text-slate-100 flex items-center justify-center p-6">
+        <div className="w-full max-w-sm space-y-4">
           {paymentConfirmed && (
-            <div className="mb-4 p-4 rounded-xl border border-emerald-500/40 bg-emerald-500/10 text-emerald-400 space-y-3">
+            <div className="p-4 rounded-xl border border-emerald-500/30 bg-emerald-500/10 text-emerald-400 space-y-3">
               <div className="flex items-center gap-2">
-                <span className="text-base">✅</span>
+                <span className="relative flex h-5 w-5 shrink-0 items-center justify-center">
+                  <svg className="w-4 h-4 text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={3} aria-hidden="true">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                  </svg>
+                </span>
                 <span className="font-bold text-emerald-300">Payment Confirmed!</span>
               </div>
               <div className="space-y-2">
                 <p className="text-xs text-slate-400">Your license key has been verified and is ready to use.</p>
                 <div className="flex gap-2">
-                  <div className="flex-1 px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm font-mono font-bold text-emerald-300 text-center">
+                  <div className="flex-1 px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 text-sm font-mono font-bold text-emerald-300 text-center select-all" role="textbox" aria-readonly="true">
                     {paymentConfirmed.licenseKey}
                   </div>
                   <button
@@ -205,7 +197,7 @@ export default function SubscriberUserDashboard() {
                       setCmdPending('Copied!');
                       setTimeout(() => setCmdPending(''), 2000);
                     }}
-                    className="px-4 py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-sm transition"
+                    className="px-4 py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-sm shadow-[0_2px_8px_-2px_rgba(6,182,212,0.35),inset_0_1px_0_0_rgba(255,255,255,0.15)] transition-[transform,box-shadow] duration-150 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-base)]"
                   >
                     Copy Key
                   </button>
@@ -215,67 +207,85 @@ export default function SubscriberUserDashboard() {
             </div>
           )}
           {isVerifyingPayment && (
-            <div className="mb-4 p-4 rounded-xl border border-cyan-500/40 bg-cyan-500/10 text-cyan-400 text-center">
-              <span className="text-sm">🔄 Verifying payment...</span>
+            <div className="p-4 rounded-xl border border-cyan-500/30 bg-cyan-500/10 text-cyan-400 text-center">
+              <span className="text-sm flex items-center justify-center gap-2">
+                <svg className="w-4 h-4 animate-spin" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
+                </svg>
+                Verifying payment...
+              </span>
             </div>
           )}
           <form
             onSubmit={handleLogin}
-            className="w-full max-w-sm p-6 rounded-2xl border border-slate-800 bg-slate-900/50 space-y-4"
+            className="w-full max-w-sm p-6 rounded-2xl border border-slate-800 bg-[var(--bg-elevated)] backdrop-blur-md space-y-5"
+            noValidate
           >
-            <h2 className="text-xl font-bold">Aegis Mobile Vault</h2>
-            <p className="text-xs text-slate-400">Enter your MT5 Account ID, Portal PIN, and License Key to unlock remote controls.</p>
-          <div className="space-y-3">
-            <div>
-              <label className="block text-xs text-slate-400 mb-1">MT5 Account ID</label>
-              <input
-                type="text"
-                value={accountIdInput}
-                onChange={(e) => setAccountIdInput(e.target.value)}
-                placeholder="MT5 Account ID"
-                className="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-slate-100"
-              />
+            <div className="text-center space-y-1">
+              <h2 className="text-xl font-bold">Aegis Mobile Vault</h2>
+              <p className="text-xs text-slate-400">Enter your MT5 Account ID, Portal PIN, and License Key to unlock remote controls.</p>
             </div>
-            <div>
-              <label className="block text-xs text-slate-400 mb-1">Portal PIN</label>
-              <input
-                type="password"
-                value={userPinInput}
-                onChange={(e) => setUserPinInput(e.target.value)}
-                placeholder="Portal PIN"
-                className="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-slate-100"
-              />
+            <div className="space-y-4">
+              <div>
+                <label htmlFor="account-id" className="block text-xs text-slate-400 mb-1">MT5 Account ID</label>
+                <input
+                  id="account-id"
+                  type="text"
+                  value={accountIdInput}
+                  onChange={(e) => setAccountIdInput(e.target.value)}
+                  placeholder="MT5 Account ID"
+                  autoComplete="username"
+                  className="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-800 hover:border-cyan-500/30 focus:border-cyan-500 text-sm text-slate-100 transition-[border-color,box-shadow] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-base)]"
+                  inputMode="numeric"
+                />
+              </div>
+              <div>
+                <label htmlFor="portal-pin" className="block text-xs text-slate-400 mb-1">Portal PIN</label>
+                <input
+                  id="portal-pin"
+                  type="password"
+                  value={userPinInput}
+                  onChange={(e) => setUserPinInput(e.target.value)}
+                  placeholder="Portal PIN"
+                  autoComplete="current-password"
+                  className="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-800 hover:border-cyan-500/30 focus:border-cyan-500 text-sm text-slate-100 transition-[border-color,box-shadow] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-base)]"
+                />
+              </div>
+              <div>
+                <label htmlFor="license-key" className="block text-xs text-slate-400 mb-1">License Key</label>
+                <input
+                  id="license-key"
+                  type="text"
+                  value={licenseKeyInput}
+                  onChange={(e) => setLicenseKeyInput(e.target.value.toUpperCase())}
+                  placeholder="AEGIS-PRO-XXXX-XXXX"
+                  autoComplete="off"
+                  className="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-800 hover:border-cyan-500/30 focus:border-cyan-500 text-sm text-slate-100 transition-[border-color,box-shadow] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-base)]"
+                />
+                {licenseError && <p className="text-xs text-rose-400 mt-1" role="alert">{licenseError}</p>}
+                <button
+                  type="button"
+                  onClick={() => setShowRecoveryModal(true)}
+                  className="mt-2 text-xs text-cyan-400 hover:text-cyan-300 underline transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-base)] rounded"
+                >
+                  Forgot License Key? Recover via Email
+                </button>
+              </div>
             </div>
-            <div>
-              <label className="block text-xs text-slate-400 mb-1">License Key</label>
-              <input
-                type="text"
-                value={licenseKeyInput}
-                onChange={(e) => setLicenseKeyInput(e.target.value.toUpperCase())}
-                placeholder="AEGIS-PRO-XXXX-XXXX"
-                className="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-slate-100"
-              />
-              {licenseError && <p className="text-xs text-rose-400 mt-1">{licenseError}</p>}
-              <button
-                type="button"
-                onClick={() => setShowRecoveryModal(true)}
-                className="text-xs text-cyan-400 hover:text-cyan-300 mt-1 underline"
-              >
-                Forgot License Key? Recover via Email
-              </button>
-            </div>
-          </div>
-          <button type="submit" className="w-full py-2.5 rounded-xl bg-cyan-500 text-slate-950 font-bold text-sm">
-            Unlock Portal
-          </button>
-        </form>
+            <button
+              type="submit"
+              className="w-full py-3 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-sm shadow-[0_4px_14px_-4px_rgba(6,182,212,0.35),inset_0_1px_0_0_rgba(255,255,255,0.15)] transition-[transform,box-shadow] duration-150 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-base)]"
+            >
+              Unlock Portal
+            </button>
+          </form>
 
-        {/* License Recovery Modal */}
-        <LicenseRecoveryModal
-          isOpen={showRecoveryModal}
-          onClose={() => setShowRecoveryModal(false)}
-          onRecovered={(key) => setLicenseKeyInput(key)}
-        />
+          <LicenseRecoveryModal
+            isOpen={showRecoveryModal}
+            onClose={() => setShowRecoveryModal(false)}
+            onRecovered={(key) => setLicenseKeyInput(key)}
+          />
         </div>
       </main>
     );
@@ -292,42 +302,45 @@ export default function SubscriberUserDashboard() {
   const activeMode = telemetry?.active_mode || "SCALP";
 
   return (
-    <main className="min-h-screen bg-slate-950 text-slate-100 p-4 sm:p-6 md:p-12 relative overflow-hidden">
-      <div className="absolute -top-40 -left-40 w-96 h-96 bg-cyan-500/5 rounded-full blur-3xl pointer-events-none" />
+    <main className="min-h-screen bg-[var(--bg-base)] text-slate-100 p-4 sm:p-6 md:p-12 relative overflow-hidden">
+      <div className="absolute -top-40 -left-40 w-[380px] h-[380px] bg-cyan-500/3 rounded-full blur-3xl pointer-events-none" />
 
       <div className="max-w-7xl mx-auto space-y-6 z-10 relative">
         {/* Remote Command Center - Prominent at Top */}
-        <div className="p-4 sm:p-5 rounded-2xl border border-slate-800 bg-slate-900/50 backdrop-blur-md flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4 mb-6">
-          <div className="flex flex-wrap items-center gap-2">
+        <div className="p-4 sm:p-5 rounded-2xl border border-slate-800 hover:border-cyan-500/30 bg-[var(--bg-elevated)] backdrop-blur-md flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4 mb-6 transition-all duration-150 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)]">
+          <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Bot controls">
             <button
               onClick={() => sendRemoteCommand("START")}
               disabled={isRunning}
-              className="flex-1 sm:flex-none px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-slate-950 font-extrabold text-xs uppercase tracking-wider transition"
+              className="flex-1 sm:flex-none px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 disabled:cursor-not-allowed text-slate-950 font-extrabold text-xs uppercase tracking-wider shadow-[0_2px_8px_-2px_rgba(0,212,126,0.35),inset_0_1px_0_0_rgba(255,255,255,0.15)] transition-[transform,box-shadow] duration-150 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-base)]"
+              aria-pressed={isRunning}
             >
               ▶ Start Bot
             </button>
             <button
               onClick={() => sendRemoteCommand("STOP")}
               disabled={!isRunning}
-              className="flex-1 sm:flex-none px-5 py-2.5 rounded-xl bg-rose-500 hover:bg-rose-400 disabled:opacity-40 text-white font-extrabold text-xs uppercase tracking-wider transition"
+              className="flex-1 sm:flex-none px-5 py-2.5 rounded-xl bg-rose-500 hover:bg-rose-400 disabled:opacity-40 disabled:cursor-not-allowed text-white font-extrabold text-xs uppercase tracking-wider shadow-[0_2px_8px_-2px_rgba(255,62,62,0.35),inset_0_1px_0_0_rgba(255,255,255,0.15)] transition-[transform,box-shadow] duration-150 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-base)]"
+              aria-pressed={!isRunning}
             >
               ■ Stop Bot
             </button>
-            {cmdPending && <span className="text-xs text-cyan-400 font-mono ml-2">{cmdPending}</span>}
+            {cmdPending && <span className="text-xs text-cyan-400 font-mono ml-2" aria-live="polite">{cmdPending}</span>}
           </div>
 
           {/* Remote Strategy Mode Switcher */}
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2" role="group" aria-label="Strategy mode">
             <span className="text-xs font-bold uppercase tracking-wider text-slate-400 mr-1">Mode:</span>
             {["SCALP", "SWING", "BOTH"].map((m) => (
               <button
                 key={m}
                 onClick={() => sendRemoteCommand("SET_MODE", m)}
-                className={`flex-1 sm:flex-none px-3.5 py-2 rounded-xl text-xs font-bold border transition ${
+                className={`flex-1 sm:flex-none px-3.5 py-2 rounded-xl text-xs font-bold border shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)] transition-[transform,box-shadow,border-color,background-color] duration-150 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-base)] ${
                   activeMode === m
                     ? "bg-cyan-500/20 border-cyan-500 text-cyan-300"
-                    : "bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200"
+                    : "bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200 hover:border-cyan-500/30"
                 }`}
+                aria-pressed={activeMode === m}
               >
                 {m}
               </button>
@@ -336,30 +349,30 @@ export default function SubscriberUserDashboard() {
         </div>
 
         {/* Portal Header */}
-        <div className="flex flex-col md:flex-row justify-between items-start md:items-center border-b border-slate-900 pb-6 gap-4">
-          <div>
-            <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">Aegis Operations Portal</h1>
-            <p className="text-xs sm:text-sm text-slate-400 mt-1">
+        <div className="flex flex-col md:flex-row justify-between items-start md:items-center border-b border-slate-900/50 pb-6 gap-4">
+          <div className="min-w-0">
+            <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tighter text-balance">Aegis Operations Portal</h1>
+            <p className="text-xs sm:text-sm text-slate-400 mt-1 truncate">
               Owner: <span className="text-cyan-400 font-semibold">{telemetry?.owner_name || "Active Trader"}</span> • MT5 ID: <span className="font-mono text-slate-300">{telemetry?.account_id || "Connecting..."}</span>
             </p>
-            <div className="flex items-center gap-3 mt-4 sm:mt-0">
+            <div className="flex flex-wrap items-center gap-3 mt-4 sm:mt-0">
               <a
-                href={"https://drive.google.com/file/d/1fps5EwvKmqFHLj1Jd-6krTA_Qq3Oqg9r/view?usp=drive_link"}
+                href="https://drive.google.com/file/d/1fps5EwvKmqFHLj1Jd-6krTA_Qq3Oqg9r/view?usp=drive_link"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-cyan-400 text-xs font-bold transition"
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-800 hover:border-cyan-500/30 text-cyan-400 text-xs font-bold shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)] transition-all duration-150 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-base)]"
               >
-                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+                <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3" />
                 </svg>
-                <span className="hidden sm:inline">Download AEGIS.exe (Windows)</span>
+                <span className="hidden sm:inline">Download AEGIS.exe</span>
               </a>
               <button
                 onClick={handleLogout}
-                className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold transition"
+                className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-800 hover:border-cyan-500/30 text-slate-300 text-xs font-bold shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)] transition-all duration-150 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-base)]"
               >
-                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
+                <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
                 </svg>
                 <span className="hidden sm:inline">Logout / Switch Account</span>
               </button>
@@ -369,8 +382,8 @@ export default function SubscriberUserDashboard() {
 
         {/* Dynamic Holiday Banner */}
         {telemetry?.holiday_alert && (
-          <div className="p-4 rounded-xl border border-amber-500/20 bg-amber-500/10 text-amber-400 text-xs font-semibold flex items-center gap-3 backdrop-blur-md">
-            <span className="text-base">📅</span>
+          <div className="p-4 rounded-xl border border-amber-500/20 bg-amber-500/10 text-amber-400 text-xs font-semibold flex items-center gap-3 backdrop-blur-md transition-all duration-150 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)]" role="alert">
+            <span className="text-base shrink-0" aria-hidden="true">📅</span>
             <div>
               <span className="uppercase tracking-wider font-black mr-2">[RISKGATE NOTICE]:</span>
               <span className="font-medium text-slate-200">{telemetry.holiday_alert}</span>
@@ -379,14 +392,14 @@ export default function SubscriberUserDashboard() {
         )}
 
         {/* Forex & Metals Symbol Selector */}
-        <div className="p-4 sm:p-5 rounded-2xl border border-slate-900 bg-slate-900/20 backdrop-blur-md space-y-4">
+        <div className="p-4 sm:p-5 rounded-2xl border border-slate-900/50 hover:border-cyan-500/30 bg-[var(--bg-elevated)] backdrop-blur-md space-y-4 transition-all duration-150 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)]">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <div>
-              <div className="text-xs font-bold uppercase tracking-wider text-slate-300">
+            <div className="min-w-0">
+              <div className="text-xs font-bold uppercase tracking-wider text-slate-300 truncate">
                 Active Trading Instruments ({activeList.length} Selected)
               </div>
-              <div className="text-xs text-slate-500">
-                Tap any pair from your phone or desktop to update live scanning.
+              <div className="text-xs text-slate-500 truncate">
+                Tap any pair to update live scanning.
               </div>
             </div>
 
@@ -398,13 +411,13 @@ export default function SubscriberUserDashboard() {
                   body: JSON.stringify({ active_symbols: DEFAULT_MAIN_4, user_updated_symbols: true })
                 });
               }}
-              className="self-start sm:self-auto px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-xs font-semibold text-slate-300 transition"
+              className="self-start sm:self-auto px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 hover:border-cyan-500/30 text-xs font-semibold text-slate-300 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)] transition-all duration-150 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-base)]"
             >
               Reset to Main 4
             </button>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Trading symbols">
             {availableList.map((sym: string) => {
               const isSelected = activeList.includes(sym);
 
@@ -425,11 +438,12 @@ export default function SubscriberUserDashboard() {
                 <button
                   key={sym}
                   onClick={toggleSymbol}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold transition border ${
+                  className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)] transition-[transform,box-shadow,border-color,background-color] duration-150 active:scale-[0.98] border min-w-[3.5rem] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-base)] ${
                     isSelected
                       ? "bg-cyan-500/20 border-cyan-500 text-cyan-300"
-                      : "bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200"
+                      : "bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200 hover:border-cyan-500/30"
                   }`}
+                  aria-pressed={isSelected}
                 >
                   {sym}
                 </button>
@@ -446,7 +460,7 @@ export default function SubscriberUserDashboard() {
             <SignalFeed initialSignals={signals} />
           </div>
           <div className="space-y-6">
-            <div className="p-4 sm:p-5 rounded-2xl border border-slate-800 bg-slate-900/20 backdrop-blur-md space-y-4">
+            <div className="p-4 sm:p-5 rounded-2xl border border-slate-800 hover:border-cyan-500/30 bg-[var(--bg-elevated)] backdrop-blur-md space-y-4 transition-all duration-150 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)]">
               <h3 className="text-sm font-bold uppercase tracking-wider text-slate-300">Signal Feed</h3>
               <SignalFeed initialSignals={signals} />
             </div>
