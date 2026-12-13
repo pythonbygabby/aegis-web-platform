@@ -9,8 +9,10 @@ import {
   normalizeEmail
 } from '@/lib/licenses';
 import { checkRateLimit, createRateLimitHeaders, getRateLimitIdentifier, RATE_LIMIT_CONFIGS } from '@/lib/rate-limit';
+import { createHmac } from 'crypto';
 
 const PAYSTACK_SECRET_KEY = process.env.PAYSTACK_SECRET_KEY;
+const SERVER_SIGNING_SECRET = process.env.SERVER_SIGNING_SECRET || "dev-secret-change-in-production";
 
 interface LicenseData {
   key: string;
@@ -20,6 +22,11 @@ interface LicenseData {
   createdAt: string;
   metadata: any;
   accountId?: string;
+}
+
+function signLicenseResponse(license: LicenseData, timestamp: string): string {
+  const payload = `${license.key}:${license.accountId || ''}:${license.tier}:${timestamp}`;
+  return createHmac('sha256', SERVER_SIGNING_SECRET).update(payload).digest('hex');
 }
 
 export async function GET(request: NextRequest) {
@@ -161,46 +168,67 @@ export async function POST(request: NextRequest) {
     const accountId = String(body.account_id || body.accountId || "PRE_CHECK").trim();
 
     if (!licenseKey || !accountId) {
+      const timestamp = Date.now().toString();
+      const errorLicense: LicenseData = { key: '', email: '', tier: '', status: 'inactive', createdAt: new Date().toISOString(), metadata: {}, accountId: '' };
       return NextResponse.json({
         success: false,
-        error: 'Missing key or account_id'
+        error: 'Missing key or account_id',
+        server_timestamp: timestamp,
+        session_signature: signLicenseResponse(errorLicense, timestamp)
       }, { status: 400 });
     }
 
     // Master license key bypass (timing-safe comparison)
     if (isMasterLicenseKey(licenseKey)) {
+      const timestamp = Date.now().toString();
+      const license: LicenseData = { key: 'MASTER', email: '', tier: 'MASTER', status: 'active', createdAt: new Date().toISOString(), metadata: {}, accountId: accountId };
       return NextResponse.json({
         success: true,
-        license: { key: 'MASTER', tier: 'MASTER', status: 'active' },
-        bypass: true
+        license: license,
+        bypass: true,
+        server_timestamp: timestamp,
+        session_signature: signLicenseResponse(license, timestamp)
       });
     }
 
     // Validate license key
     const result = await validateLicenseKey(licenseKey.toUpperCase());
     if (!result.valid) {
-      return NextResponse.json({ success: false, error: result.error }, { status: 401 });
+      const timestamp = Date.now().toString();
+      const errorLicense: LicenseData = { key: licenseKey, email: '', tier: 'NONE', status: 'inactive', createdAt: new Date().toISOString(), metadata: {}, accountId: accountId };
+      return NextResponse.json({
+        success: false,
+        error: result.error,
+        server_timestamp: timestamp,
+        session_signature: signLicenseResponse(errorLicense, timestamp)
+      }, { status: 401 });
     }
 
     const license = result.license!;
 
     // If accountId is PRE_CHECK, validate without binding
     if (accountId === "PRE_CHECK") {
+      const timestamp = Date.now().toString();
       return NextResponse.json({
         success: true,
         license: {
           key: license.key,
           tier: license.tier,
           status: license.status
-        }
+        },
+        server_timestamp: timestamp,
+        session_signature: signLicenseResponse(license, timestamp)
       });
     }
 
     // Check if license is already bound to another account
     if (license.accountId && license.accountId !== accountId) {
+      const timestamp = Date.now().toString();
       return NextResponse.json({
         success: false,
-        error: 'License already bound to another account'
+        error: 'License already bound to another account',
+        server_timestamp: timestamp,
+        session_signature: signLicenseResponse(license, timestamp)
       }, { status: 409 });
     }
 
@@ -208,19 +236,26 @@ export async function POST(request: NextRequest) {
     license.accountId = accountId;
     await setJSON(`license:${license.key}`, license);
 
+    const timestamp = Date.now().toString();
     return NextResponse.json({
       success: true,
       license: {
         key: license.key,
         tier: license.tier,
         status: license.status
-      }
+      },
+      server_timestamp: timestamp,
+      session_signature: signLicenseResponse(license, timestamp)
     });
   } catch (err: any) {
     console.error(`[LICENSE] Validation error: ${err.message}`);
+    const timestamp = Date.now().toString();
+    const errorLicense: LicenseData = { key: '', email: '', tier: 'ERROR', status: 'inactive', createdAt: new Date().toISOString(), metadata: {}, accountId: '' };
     return NextResponse.json({
       success: false,
-      error: err.message || 'Internal server error'
+      error: err.message || 'Internal server error',
+      server_timestamp: timestamp,
+      session_signature: signLicenseResponse(errorLicense, timestamp)
     }, { status: 500 });
   }
 }

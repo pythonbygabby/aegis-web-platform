@@ -5,12 +5,14 @@ import {
   isMasterLicenseKey
 } from '@/lib/licenses';
 import { checkRateLimit, createRateLimitHeaders, getRateLimitIdentifier, RATE_LIMIT_CONFIGS } from '@/lib/rate-limit';
+import { createHmac } from 'crypto';
 
 const API_SECRET = process.env.AEGIS_SECRET_TOKEN;
 const NVIDIA_API_KEY = process.env.NVIDIA_API_KEY;
 const NVIDIA_BASE_URL = process.env.NVIDIA_BASE_URL || "https://integrate.api.nvidia.com/v1";
 const NVIDIA_MODEL = process.env.NVIDIA_MODEL || "nvidia/nemotron-3.5-bolt-e4b";
 const NVIDIA_FALLBACK_MODEL = process.env.NVIDIA_FALLBACK_MODEL || "nvidia/nemotron-3.5-lightning-30b-a3b";
+const SERVER_SIGNING_SECRET = process.env.SERVER_SIGNING_SECRET || "dev-secret-change-in-production";
 
 interface LicenseData {
   key: string;
@@ -22,6 +24,48 @@ interface LicenseData {
   accountId?: string;
 }
 
+interface AnalyzeRequest {
+  symbol: string;
+  signal: {
+    action: string;
+    entry: number;
+    sl: number;
+    tp: number;
+    lot_size: number;
+    confluence_score: number;
+    confidence: number;
+    score: number;
+    mode: string;
+  };
+  context: {
+    h4_trend: string;
+    h4_ema_50: number;
+    h4_ema_200: number;
+    h4_atr: number;
+    h1_trend: string;
+    h1_ema_50: number;
+    h1_ema_200: number;
+    h1_structure: string;
+    m15_trend: string;
+    m15_ema_50: number;
+    m15_ema_200: number;
+    m5_momentum: string;
+    current_price: number;
+    spread_pips: number;
+    atr_pips: number;
+    atr_pct: number;
+    account_balance: number;
+    daily_pnl_pct: number;
+    open_positions: number;
+    session: string;
+    is_best_session: boolean;
+    news_blocked: boolean;
+    upcoming_news: any[];
+  };
+  license_key: string;
+  account_id: string;
+}
+
 async function validateLicense(key: string): Promise<{ valid: boolean; license?: LicenseData; error?: string }> {
   const license = await getJSON<LicenseData>(`license:${key.toUpperCase()}`);
 
@@ -31,6 +75,27 @@ async function validateLicense(key: string): Promise<{ valid: boolean; license?:
 
   if (license.status !== 'active') {
     return { valid: false, error: 'License is inactive or expired' };
+  }
+
+  return { valid: true, license };
+}
+
+async function verifyLicenseForAnalyze(licenseKey: string, accountId: string): Promise<{ valid: boolean; license?: LicenseData; error?: string }> {
+  // Master key bypass
+  if (isMasterLicenseKey(licenseKey)) {
+    return { valid: true, license: { key: licenseKey, tier: 'MASTER', status: 'active' } as LicenseData };
+  }
+
+  const result = await validateLicense(licenseKey.toUpperCase());
+  if (!result.valid || !result.license) {
+    return { valid: false, error: result.error || 'Invalid license' };
+  }
+
+  const license = result.license;
+
+  // Check if license is bound to this account
+  if (license.accountId && license.accountId !== accountId) {
+    return { valid: false, error: 'License bound to different account' };
   }
 
   return { valid: true, license };
@@ -290,11 +355,6 @@ async function makeNVIDIARequest(
 }
 
 export async function POST(request: NextRequest) {
-  const auth = isAuthorized(request);
-  if (!auth.authorized) {
-    return NextResponse.json({ success: false, error: auth.error || "Unauthorized" }, { status: 401 });
-  }
-
   // Rate limiting
   const rateLimitResult = await checkRateLimit(getRateLimitIdentifier(request), RATE_LIMIT_CONFIGS.analyze);
   if (!rateLimitResult.allowed) {
@@ -305,134 +365,116 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const isLicenseAuth = auth.licenseValidated === true;
-  const accountId = auth.accountId || "";
-
-  // For license key auth, validate the license and check account binding
-  if (isLicenseAuth) {
-    // When isLicenseAuth is true, auth.accountId should be the license key string
-    const licenseKeyForValidation = auth.accountId as string;
-    const licenseResult = await validateLicenseKey(licenseKeyForValidation);
-    if (!licenseResult.valid) {
-      return NextResponse.json({ success: false, error: licenseResult.error || "Invalid license" }, { status: 401 });
-    }
-
-    const license = licenseResult.license!;
-    const requestData = await request.json();
-    const accountIdFromBody = request.headers.get('x-account-id') || requestData.account_id;
-
-    // Check if license is bound to this account
-    if (license.accountId && license.accountId !== accountIdFromBody) {
-      return NextResponse.json({
-        success: false,
-        error: 'License bound to different account'
-      }, { status: 403 });
-    }
-  } else if (!auth.accountId) {
-    // Internal token auth - verify master license key or proceed
-    const requestData = await request.json();
-    const licenseKey = request.headers.get('x-license-key') || requestData.license_key;
-
-    // Master license key bypass (checked via timing-safe comparison)
-    if (licenseKey && isMasterLicenseKey(licenseKey)) {
-      console.log('[ANALYZE] Master license key bypass');
-    }
+  // Parse request body
+  let requestData: AnalyzeRequest;
+  try {
+    requestData = await request.json();
+  } catch {
+    return NextResponse.json({ success: false, error: 'Invalid JSON payload' }, { status: 400 });
   }
 
-  try {
-    const requestData: AnalyzeRequest = await request.json();
+  // Server-enforced license validation - require license_key and account_id in payload
+  const { license_key, account_id, symbol, signal, context } = requestData;
 
-    // Validate required fields
-    if (!requestData.symbol || !requestData.signal || !requestData.context) {
-      return NextResponse.json({
-        success: false,
-        error: "Missing required fields: symbol, signal, context"
-      }, { status: 400 });
-    }
-
-    const prompt = buildPrompt(requestData);
-
-    // Try primary model first, then fallback
-    let response: { content: string } | null = null;
-    let error: Error | null = null;
-
-    try {
-      response = await makeNVIDIARequest(prompt, false);
-    } catch (err: any) {
-      error = err;
-      console.warn(`[ANALYZE] Primary model failed: ${err.message}, trying fallback...`);
-
-      try {
-        response = await makeNVIDIARequest(prompt, true);
-      } catch (fallbackErr: any) {
-        console.error(`[ANALYZE] Fallback model also failed: ${fallbackErr.message}`);
-        return NextResponse.json({
-          success: false,
-          error: `NVIDIA NIM unavailable: ${fallbackErr.message}`,
-          fallback_error: error?.message
-        }, { status: 503 });
-      }
-    }
-
-    if (!response) {
-      return NextResponse.json({
-        success: false,
-        error: "No response from NVIDIA NIM"
-      }, { status: 503 });
-    }
-
-    // Clean and parse response
-    const cleanedContent = cleanAIResponse(response.content);
-
-    if (!cleanedContent) {
-      return NextResponse.json({
-        success: false,
-        error: "AI response content is empty after cleaning"
-      }, { status: 500 });
-    }
-
-    let resultData: AIAnalysisResult;
-    try {
-      resultData = JSON.parse(cleanedContent);
-    } catch (parseErr: any) {
-      console.error(`[ANALYZE] Failed to parse AI response as JSON: ${parseErr.message}`);
-      console.error(`[ANALYZE] Raw content: ${response.content}`);
-      console.error(`[ANALYZE] Cleaned content: ${cleanedContent}`);
-      return NextResponse.json({
-        success: false,
-        error: `Invalid JSON from AI: ${parseErr.message}`
-      }, { status: 500 });
-    }
-
-    // Validate required fields in response
-    if (!resultData.decision || typeof resultData.confidence !== 'number') {
-      return NextResponse.json({
-        success: false,
-        error: "AI response missing required fields"
-      }, { status: 500 });
-    }
-
-    // Normalize decision
-    resultData.decision = resultData.decision.toUpperCase() as "APPROVE" | "REJECT";
-
-    // Enforce minimum confidence gate (65%)
-    const minConfidence = 65.0;
-    if (resultData.confidence < minConfidence) {
-      resultData.decision = "REJECT";
-      resultData.risk_factors = resultData.risk_factors || [];
-      resultData.risk_factors.push(`Confidence ${resultData.confidence.toFixed(1)}% below minimum threshold ${minConfidence}%`);
-    }
-
-    return NextResponse.json({
-      success: true,
-      ...resultData
-    });
-
-  } catch (err: any) {
-    console.error(`[ANALYZE] Error: ${err.message}`);
+  if (!license_key || !account_id) {
     return NextResponse.json({
       success: false,
-      error: err.message || "Internal server error"
+      error: 'Missing required fields: license_key and account_id are required'
+    }, { status: 400 });
+  }
+
+  // Validate symbol, signal, context
+  if (!symbol || !signal || !context) {
+    return NextResponse.json({
+      success: false,
+      error: "Missing required fields: symbol, signal, context"
+    }, { status: 400 });
+  }
+
+  // Server-enforced license verification BEFORE calling NVIDIA NIM
+  const licenseVerification = await verifyLicenseForAnalyze(license_key.toUpperCase(), account_id);
+  if (!licenseVerification.valid || !licenseVerification.license) {
+    return NextResponse.json({
+      success: false,
+      error: licenseVerification.error || 'License validation failed'
+    }, { status: 403 });
+  }
+
+  const prompt = buildPrompt(requestData);
+
+  // Try primary model first, then fallback
+  let response: { content: string } | null = null;
+  let error: Error | null = null;
+
+  try {
+    response = await makeNVIDIARequest(prompt, false);
+  } catch (err: any) {
+    error = err;
+    console.warn(`[ANALYZE] Primary model failed: ${err.message}, trying fallback...`);
+
+    try {
+      response = await makeNVIDIARequest(prompt, true);
+    } catch (fallbackErr: any) {
+      console.error(`[ANALYZE] Fallback model also failed: ${fallbackErr.message}`);
+      return NextResponse.json({
+        success: false,
+        error: `NVIDIA NIM unavailable: ${fallbackErr.message}`,
+        fallback_error: error?.message
+      }, { status: 503 });
+    }
+  }
+
+  if (!response) {
+    return NextResponse.json({
+      success: false,
+      error: "No response from NVIDIA NIM"
+    }, { status: 503 });
+  }
+
+  // Clean and parse response
+  const cleanedContent = cleanAIResponse(response.content);
+
+  if (!cleanedContent) {
+    return NextResponse.json({
+      success: false,
+      error: "AI response content is empty after cleaning"
     }, { status: 500 });
   }
+
+  let resultData: AIAnalysisResult;
+  try {
+    resultData = JSON.parse(cleanedContent);
+  } catch (parseErr: any) {
+    console.error(`[ANALYZE] Failed to parse AI response as JSON: ${parseErr.message}`);
+    console.error(`[ANALYZE] Raw content: ${response.content}`);
+    console.error(`[ANALYZE] Cleaned content: ${cleanedContent}`);
+    return NextResponse.json({
+      success: false,
+      error: `Invalid JSON from AI: ${parseErr.message}`
+    }, { status: 500 });
+  }
+
+  // Validate required fields in response
+  if (!resultData.decision || typeof resultData.confidence !== 'number') {
+    return NextResponse.json({
+      success: false,
+      error: "AI response missing required fields"
+    }, { status: 500 });
+  }
+
+  // Normalize decision
+  resultData.decision = resultData.decision.toUpperCase() as "APPROVE" | "REJECT";
+
+  // Enforce minimum confidence gate (65%)
+  const minConfidence = 65.0;
+  if (resultData.confidence < minConfidence) {
+    resultData.decision = "REJECT";
+    resultData.risk_factors = resultData.risk_factors || [];
+    resultData.risk_factors.push(`Confidence ${resultData.confidence.toFixed(1)}% below minimum threshold ${minConfidence}%`);
+  }
+
+  return NextResponse.json({
+    success: true,
+    ...resultData
+  });
 }
