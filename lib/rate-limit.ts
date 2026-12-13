@@ -164,7 +164,7 @@ export function getRateLimitIdentifier(request: Request): string {
 export const RATE_LIMIT_CONFIGS = {
   // AI Analysis - expensive NVIDIA API calls
   analyze: {
-    maxRequests: 60,
+    maxRequests: 120,
     windowSeconds: 60,
     keyPrefix: 'ratelimit:analyze',
   } as RateLimitConfig,
