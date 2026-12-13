@@ -41,6 +41,12 @@ export default function LandingPageHero() {
             >
               View Pricing Tiers
             </Link>
+            <Link
+              href="/about"
+              className="px-6 py-4 bg-slate-900 hover:bg-slate-800 border border-slate-800 hover:border-cyan-500/30 text-slate-200 font-bold text-base rounded-xl shadow-[inset_0_1px_0_0_rgba(255,255,255,0.1)] transition-all duration-150 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950"
+            >
+              About
+            </Link>
             <a
               href="https://drive.google.com/file/d/1fps5EwvKmqFHLj1Jd-6krTA_Qq3Oqg9r/view?usp=drive_link"
               target="_blank"
@@ -62,6 +68,7 @@ export default function LandingPageHero() {
             <div className="space-y-3">
               <h3 className="text-xs font-bold uppercase tracking-wider text-slate-300">Navigation</h3>
               <ul className="space-y-2">
+                <li><Link href="/about" className="text-xs text-slate-400 hover:text-cyan-400 transition-colors">About</Link></li>
                 <li><Link href="/pricing" className="text-xs text-slate-400 hover:text-cyan-400 transition-colors">Pricing</Link></li>
                 <li><Link href="/dashboard" className="text-xs text-slate-400 hover:text-cyan-400 transition-colors">Operations Portal</Link></li>
               </ul>
