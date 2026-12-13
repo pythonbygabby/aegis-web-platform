@@ -48,7 +48,7 @@ export default function LandingPageHero() {
               About
             </Link>
             <a
-              href="https://drive.google.com/file/d/1fps5EwvKmqFHLj1Jd-6krTA_Qq3Oqg9r/view?usp=drive_link"
+              href="https://drive.google.com/file/d/1fps5EwvKmqFHLj1Jd-6krTA_Qq3Oqg9r/view"
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center justify-center gap-2 rounded-xl border border-cyan-500/30 hover:border-cyan-500/50 bg-cyan-500/5 hover:bg-cyan-500/10 px-6 py-3.5 text-sm font-semibold text-cyan-300 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.1)] transition-all duration-150 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950"
