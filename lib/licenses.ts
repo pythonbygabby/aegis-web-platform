@@ -74,9 +74,13 @@ export interface LicenseData {
   tier: string;
   status: 'active' | 'inactive';
   createdAt: string;
+  updatedAt: string;
+  expiresAt: string;
   metadata: any;
   accountId?: string;
   reference?: string;
+  boundAccounts?: string[];
+  portalPin?: string;
 }
 
 /**
@@ -89,16 +93,23 @@ export function normalizeEmail(email: string): string {
 /**
  * Save license to Redis with all indexes
  */
-export async function saveLicense(key: string, email: string, tier: string, metadata: any) {
+export async function saveLicense(key: string, email: string, tier: string, metadata: any, existingLicense?: Partial<LicenseData>) {
   const normalizedEmail = normalizeEmail(email);
+  const now = new Date().toISOString();
+
   const licenseData: LicenseData = {
     key,
     email: normalizedEmail,
     tier,
     status: 'active',
-    createdAt: new Date().toISOString(),
+    createdAt: existingLicense?.createdAt || now,
+    updatedAt: now,
+    expiresAt: existingLicense?.expiresAt || now,
     metadata,
     reference: metadata?.reference,
+    accountId: existingLicense?.accountId,
+    boundAccounts: existingLicense?.boundAccounts || [],
+    portalPin: existingLicense?.portalPin,
   };
 
   // Save license by key
@@ -170,6 +181,7 @@ export async function validateLicenseKey(key: string): Promise<{ valid: boolean;
 /**
  * Provision license from Paystack transaction data
  * Handles idempotency via reference - returns existing license if reference was already processed
+ * Checks for existing active license by email and renews it preserving key, boundAccounts, accountId, portalPin
  */
 export async function provisionLicenseFromPaystack(data: any): Promise<{ license: LicenseData; created: boolean }> {
   // Validate input data
@@ -206,30 +218,82 @@ export async function provisionLicenseFromPaystack(data: any): Promise<{ license
     return { license: existingByRef, created: false };
   }
 
-  // Determine tier and generate key
+  // Determine tier
   const tier = determineTier(amount);
-  const licenseKey = generateLicenseKey(tier);
   const normalizedEmail = normalizeEmail(email);
 
-  // Save license with all indexes
-  await saveLicense(licenseKey, email, tier, {
-    reference,
-    amount,
-    plan: data.plan || data.metadata?.plan,
-    paidAt: data.paid_at,
-    channel: data.channel,
-    subscriptionCode: data.subscription_code,
-    nextPaymentDate: data.next_payment_date,
-    planCode: data.plan?.plan_code,
-  });
+  // Check for existing active license by email
+  const existingLicense = await getLicenseByEmail(email);
+  let licenseKey: string;
+  let created: boolean;
 
-  console.log(`[LICENSE] Generated new license: ${licenseKey} for ${normalizedEmail} (${tier})`);
+  if (existingLicense && existingLicense.status === 'active') {
+    // Existing active license found - preserve key and renew
+    licenseKey = existingLicense.key;
+    created = false;
+
+    // Calculate new expiration: extend from max(now, existing expiresAt) by tier duration
+    const now = Date.now();
+    const existingExpiresAt = existingLicense.expiresAt ? new Date(existingLicense.expiresAt).getTime() : now;
+    const baseTime = Math.max(now, existingExpiresAt);
+    const newExpiresAt = new Date(baseTime + getTierDurationMs(tier)).toISOString();
+
+    // Update license with new tier, extended expiration, new reference, updatedAt
+    const updatedLicense: LicenseData = {
+      ...existingLicense,
+      tier,
+      expiresAt: newExpiresAt,
+      updatedAt: new Date().toISOString(),
+      reference: reference, // Store new reference for idempotency
+      metadata: {
+        ...existingLicense.metadata,
+        reference,
+        amount,
+        plan: data.plan || data.metadata?.plan,
+        paidAt: data.paid_at,
+        channel: data.channel,
+        subscriptionCode: data.subscription_code,
+        nextPaymentDate: data.next_payment_date,
+        planCode: data.plan?.plan_code,
+        renewedAt: new Date().toISOString(),
+      },
+    };
+
+    // Save updated license
+    await saveLicense(licenseKey, email, tier, updatedLicense.metadata, updatedLicense);
+
+    console.log(`[LICENSE] Renewed license: ${licenseKey} for ${normalizedEmail} (${tier}), expires: ${newExpiresAt}`);
+  } else {
+    // No active license - generate new one
+    licenseKey = generateLicenseKey(tier);
+    created = true;
+
+    const now = new Date().toISOString();
+    const expiresAt = new Date(Date.now() + getTierDurationMs(tier)).toISOString();
+
+    // Save new license with all indexes
+    await saveLicense(licenseKey, email, tier, {
+      reference,
+      amount,
+      plan: data.plan || data.metadata?.plan,
+      paidAt: data.paid_at,
+      channel: data.channel,
+      subscriptionCode: data.subscription_code,
+      nextPaymentDate: data.next_payment_date,
+      planCode: data.plan?.plan_code,
+    }, {
+      createdAt: now,
+      expiresAt: now,
+    });
+
+    console.log(`[LICENSE] Generated new license: ${licenseKey} for ${normalizedEmail} (${tier})`);
+  }
 
   const license = await getJSON<LicenseData>(`license:${licenseKey}`);
   if (!license) {
     throw new Error('License creation failed - license not found after save');
   }
-  return { license, created: true };
+  return { license, created };
 }
 
 /**
@@ -245,8 +309,21 @@ export async function deactivateLicenseByReference(reference: string): Promise<b
 }
 
 /**
+ * Get duration in milliseconds for a tier
+ */
+function getTierDurationMs(tier: string): number {
+  switch (tier) {
+    case 'PRO': return 30 * 24 * 60 * 60 * 1000; // 30 days
+    case 'VIP': return 90 * 24 * 60 * 60 * 1000; // 90 days
+    case 'ENTERPRISE': return 365 * 24 * 60 * 60 * 1000; // 365 days
+    default: return 30 * 24 * 60 * 60 * 1000; // Default to PRO
+  }
+}
+
+/**
  * Provision license from Selar transaction data
  * Handles idempotency via reference - returns existing license if reference was already processed
+ * Checks for existing active license by email and renews it preserving key, boundAccounts, accountId, portalPin
  */
 export async function provisionLicenseFromSelar(data: any): Promise<{ license: LicenseData; created: boolean }> {
   // Validate input data
@@ -285,7 +362,6 @@ export async function provisionLicenseFromSelar(data: any): Promise<{ license: L
 
   // Determine tier and generate key
   const tier = determineTier(amount);
-  const licenseKey = generateLicenseKey(tier);
   const normalizedEmail = normalizeEmail(email);
 
   // Determine product code/tier from Selar product data
@@ -298,26 +374,81 @@ export async function provisionLicenseFromSelar(data: any): Promise<{ license: L
     else if (code.includes('i83ym677ez') || code.includes('enterprise')) tierFromProduct = 'ENTERPRISE';
   }
 
-  // Save license with all indexes
-  await saveLicense(licenseKey, email, tierFromProduct, {
-    reference,
-    amount,
-    productCode,
-    plan: data.plan || data.metadata?.plan,
-    paidAt: data.paid_at || data.created_at,
-    channel: data.channel,
-    subscriptionCode: data.subscription_code,
-    nextPaymentDate: data.next_payment_date,
-    planCode: data.plan?.plan_code,
-  });
+  // Check for existing active license by email
+  const existingLicense = await getLicenseByEmail(email);
+  let licenseKey: string;
+  let created: boolean;
 
-  console.log(`[LICENSE] Generated new license: ${licenseKey} for ${normalizedEmail} (${tierFromProduct})`);
+  if (existingLicense && existingLicense.status === 'active') {
+    // Existing active license found - preserve key and renew
+    licenseKey = existingLicense.key;
+    created = false;
+
+    // Calculate new expiration: extend from max(now, existing expiresAt) by tier duration
+    const now = Date.now();
+    const existingExpiresAt = existingLicense.expiresAt ? new Date(existingLicense.expiresAt).getTime() : now;
+    const baseTime = Math.max(now, existingExpiresAt);
+    const newExpiresAt = new Date(baseTime + getTierDurationMs(tierFromProduct)).toISOString();
+
+    // Update license with new tier, extended expiration, new reference, updatedAt
+    const updatedLicense: LicenseData = {
+      ...existingLicense,
+      tier: tierFromProduct,
+      expiresAt: newExpiresAt,
+      updatedAt: new Date().toISOString(),
+      reference: reference, // Store new reference for idempotency
+      metadata: {
+        ...existingLicense.metadata,
+        reference,
+        amount,
+        productCode,
+        plan: data.plan || data.metadata?.plan,
+        paidAt: data.paid_at || data.created_at,
+        channel: data.channel,
+        subscriptionCode: data.subscription_code,
+        nextPaymentDate: data.next_payment_date,
+        planCode: data.plan?.plan_code,
+        renewedAt: new Date().toISOString(),
+      },
+    };
+
+    // Save updated license
+    await saveLicense(licenseKey, email, tierFromProduct, updatedLicense.metadata, updatedLicense);
+
+    console.log(`[LICENSE] Renewed license: ${licenseKey} for ${normalizedEmail} (${tierFromProduct}), expires: ${newExpiresAt}`);
+  } else {
+    // No active license - generate new one
+    licenseKey = generateLicenseKey(tierFromProduct);
+    created = true;
+
+    const now = new Date().toISOString();
+    const expiresAt = new Date(Date.now() + getTierDurationMs(tierFromProduct)).toISOString();
+
+    // Save new license with all indexes
+    await saveLicense(licenseKey, email, tierFromProduct, {
+      reference,
+      amount,
+      productCode,
+      plan: data.plan || data.metadata?.plan,
+      paidAt: data.paid_at || data.created_at,
+      channel: data.channel,
+      subscriptionCode: data.subscription_code,
+      nextPaymentDate: data.next_payment_date,
+      planCode: data.plan?.plan_code,
+    }, {
+      // Pass a pseudo-existing license to saveLicense so it sets createdAt/expiresAt correctly
+      createdAt: now,
+      expiresAt: now,
+    });
+
+    console.log(`[LICENSE] Generated new license: ${licenseKey} for ${normalizedEmail} (${tierFromProduct})`);
+  }
 
   const license = await getJSON<LicenseData>(`license:${licenseKey}`);
   if (!license) {
     throw new Error('License creation failed - license not found after save');
   }
-  return { license, created: true };
+  return { license, created };
 }
 
 /**

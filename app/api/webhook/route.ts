@@ -11,7 +11,8 @@ import {
   isMasterLicenseKey,
   generateLicenseKey,
   saveLicense,
-  LicenseData
+  LicenseData,
+  getLicenseByEmail
 } from '@/lib/licenses';
 import { getJSON } from '@/lib/redis';
 import crypto from 'crypto';
@@ -97,7 +98,6 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Invalid tier. Must be PRO, VIP, or ENTERPRISE' }, { status: 400 });
     }
 
-    const licenseKey = generateLicenseKey(tierStr);
     const normalizedEmail = email.toLowerCase().trim();
 
     // Parse amount safely
@@ -112,15 +112,74 @@ export async function POST(request: NextRequest) {
     }
 
     try {
-      // Save license with all indexes
-      await saveLicense(licenseKey, email, tierStr, {
-        reference,
-        amount: amountNum,
-        product_name: product_name || 'N/A',
-        paidAt: new Date().toISOString(),
-      });
+      // Check for existing active license by email first (for renewal)
+      const existingLicense = await getLicenseByEmail(email);
+      let licenseKey: string;
+      let created: boolean;
 
-      console.log(`[WEBHOOK] License generated: ${licenseKey} for ${normalizedEmail} (${tierStr})`);
+      // Helper to get tier duration
+      const getTierDurationMs = (t: string): number => {
+        switch (t) {
+          case 'PRO': return 30 * 24 * 60 * 60 * 1000;
+          case 'VIP': return 90 * 24 * 60 * 60 * 1000;
+          case 'ENTERPRISE': return 365 * 24 * 60 * 60 * 1000;
+          default: return 30 * 24 * 60 * 60 * 1000;
+        }
+      };
+
+      if (existingLicense && existingLicense.status === 'active') {
+        // Existing active license found - preserve key and renew
+        licenseKey = existingLicense.key;
+        created = false;
+
+        // Calculate new expiration: extend from max(now, existing expiresAt) by tier duration
+        const now = Date.now();
+        const existingExpiresAt = existingLicense.expiresAt ? new Date(existingLicense.expiresAt).getTime() : now;
+        const baseTime = Math.max(now, existingExpiresAt);
+        const newExpiresAt = new Date(baseTime + getTierDurationMs(tierStr)).toISOString();
+
+        // Update license with new tier, extended expiration, new reference, updatedAt
+        const updatedLicense: LicenseData = {
+          ...existingLicense,
+          tier: tierStr,
+          expiresAt: newExpiresAt,
+          updatedAt: new Date().toISOString(),
+          reference: reference,
+          metadata: {
+            ...existingLicense.metadata,
+            reference,
+            amount: amountNum,
+            product_name: product_name || 'N/A',
+            paidAt: new Date().toISOString(),
+            renewedAt: new Date().toISOString(),
+          },
+        };
+
+        // Save updated license
+        await saveLicense(licenseKey, email, tierStr, updatedLicense.metadata, updatedLicense);
+
+        console.log(`[WEBHOOK] License renewed: ${licenseKey} for ${normalizedEmail} (${tierStr}), expires: ${newExpiresAt}`);
+      } else {
+        // No active license - generate new one
+        licenseKey = generateLicenseKey(tierStr);
+        created = true;
+
+        const now = new Date().toISOString();
+        const expiresAt = new Date(Date.now() + getTierDurationMs(tierStr)).toISOString();
+
+        // Save new license with all indexes
+        await saveLicense(licenseKey, email, tierStr, {
+          reference,
+          amount: amountNum,
+          product_name: product_name || 'N/A',
+          paidAt: new Date().toISOString(),
+        }, {
+          createdAt: now,
+          expiresAt: now,
+        });
+
+        console.log(`[WEBHOOK] License generated: ${licenseKey} for ${normalizedEmail} (${tierStr})`);
+      }
 
       const license = await getJSON<LicenseData>(`license:${licenseKey}`);
       if (!license) {
@@ -128,7 +187,7 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: 'License creation failed - license not found after save' }, { status: 500 });
       }
 
-      return NextResponse.json({ success: true, license: license, created: true });
+      return NextResponse.json({ success: true, license: license, created });
     } catch (err: any) {
       console.error('[WEBHOOK] Simple secret error:', err);
       // Return 500 only for unexpected server errors, 400 for validation errors
