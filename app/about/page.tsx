@@ -187,6 +187,7 @@ export default function AboutPage() {
                 </svg>
                 <span>Download AEGIS.exe (Windows)</span>
               </a>
+            <p className="mt-2 text-xs text-slate-400">Requires Windows 10/11 (64-bit) with MetaTrader 5 installed.</p>
             </div>
           </section>
         </div>
