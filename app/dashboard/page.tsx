@@ -29,6 +29,7 @@ export default function SubscriberUserDashboard() {
   const [authError, setAuthError] = useState<boolean>(false);
   const [licenseError, setLicenseError] = useState<string>("");
   const [cmdPending, setCmdPending] = useState<string>("");
+  const [commandLoading, setCommandLoading] = useState<boolean>(false);
   const [showRecoveryModal, setShowRecoveryModal] = useState<boolean>(false);
   const [paymentConfirmed, setPaymentConfirmed] = useState<{ licenseKey: string; tier: string } | null>(null);
   const [isVerifyingPayment, setIsVerifyingPayment] = useState<boolean>(false);
@@ -144,6 +145,7 @@ export default function SubscriberUserDashboard() {
   }, [fetchLiveMetrics]);
 
   const sendRemoteCommand = async (action: "START" | "STOP" | "SET_MODE", mode?: string) => {
+    setCommandLoading(true);
     setCmdPending(action === "SET_MODE" ? `Switching to ${mode}...` : `${action} command sent...`);
 
     const headers: Record<string, string> = {
@@ -153,11 +155,17 @@ export default function SubscriberUserDashboard() {
       'x-account-id': accountId
     };
 
-    await fetch('/api/metrics', {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ remote_command: { action, mode } })
-    });
+    try {
+      await fetch('/api/metrics', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ remote_command: { action, mode } })
+      });
+    } finally {
+      setCommandLoading(false);
+      // Clear pending message after a short delay
+      setTimeout(() => setCmdPending(""), 3000);
+    }
   };
 
   const handleLogout = () => {
@@ -319,13 +327,18 @@ export default function SubscriberUserDashboard() {
             </button>
             <button
               onClick={() => sendRemoteCommand("STOP")}
-              disabled={!isRunning}
+              disabled={commandLoading}
               className="flex-1 sm:flex-none px-5 py-2.5 rounded-xl bg-rose-500 hover:bg-rose-400 disabled:opacity-40 disabled:cursor-not-allowed text-white font-extrabold text-xs uppercase tracking-wider shadow-[0_2px_8px_-2px_rgba(255,62,62,0.35),inset_0_1px_0_0_rgba(255,255,255,0.15)] transition-[transform,box-shadow] duration-150 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-base)]"
               aria-pressed={!isRunning}
             >
               ■ Stop Bot
             </button>
-            {cmdPending && <span className="text-xs text-cyan-400 font-mono ml-2" aria-live="polite">{cmdPending}</span>}
+            {cmdPending && (
+              <span className="text-xs text-cyan-400 font-mono ml-2 flex items-center gap-1 px-2 py-1 rounded bg-cyan-500/10 border border-cyan-500/20" aria-live="polite">
+                <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse" aria-hidden="true" />
+                Command queued: {cmdPending.replace(" command sent...", "").replace("...", "")}
+              </span>
+            )}
           </div>
 
           {/* Remote Strategy Mode Switcher */}
