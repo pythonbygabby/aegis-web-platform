@@ -179,6 +179,20 @@ async function addCommand(accountId: string, action: "START" | "STOP" | "SET_MOD
   };
   account.pendingCommands.push(command);
   await saveAccountData(accountId, account);
+
+  // Mirror command to bound MT5 account_id if dashboard queried by user_pin (or vice versa)
+  const linkedMt5Id = account.telemetry?.account_id ? String(account.telemetry.account_id).trim() : "";
+  if (linkedMt5Id && linkedMt5Id !== accountId) {
+    const linkedAccount = await getAccountDataOrCreate(linkedMt5Id);
+    linkedAccount.pendingCommands.push({
+      action,
+      mode,
+      id: ++linkedAccount.commandIdCounter,
+      createdAt: Date.now(),
+      acknowledged: false
+    });
+    await saveAccountData(linkedMt5Id, linkedAccount);
+  }
   return command;
 }
 
