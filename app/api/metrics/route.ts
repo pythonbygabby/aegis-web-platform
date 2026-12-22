@@ -48,6 +48,7 @@ interface Telemetry {
   mt5_id?: string;
   owner_name: string;
   account_name?: string;
+  license_key?: string;
   balance: number;
   equity: number;
   open_pnl: number;
@@ -110,13 +111,22 @@ function cleanString(value: unknown): string {
   return String(value).trim();
 }
 
+function isLicenseKeyLike(value: unknown): boolean {
+  return cleanString(value).toUpperCase().startsWith("AEGIS-");
+}
+
+function isNumericMt5Id(value: unknown): boolean {
+  const text = cleanString(value);
+  return /^\d+$/.test(text) && !isLicenseKeyLike(text);
+}
+
 function isPlaceholderAccountId(value: unknown): boolean {
   return ACCOUNT_ID_PLACEHOLDERS.has(cleanString(value).toLowerCase());
 }
 
 function resolveAccountId(...candidates: unknown[]): string {
   for (const candidate of candidates) {
-    if (!isPlaceholderAccountId(candidate)) {
+    if (!isPlaceholderAccountId(candidate) && isNumericMt5Id(candidate)) {
       return cleanString(candidate);
     }
   }
@@ -133,9 +143,10 @@ function resolveOwnerName(...candidates: unknown[]): string {
 
 // Default telemetry structure
 function createDefaultTelemetry(accountId: string): Telemetry {
+  const resolvedId = resolveAccountId(accountId);
   return {
-    account_id: accountId,
-    mt5_id: accountId,
+    account_id: resolvedId,
+    mt5_id: resolvedId,
     owner_name: "Active Trader",
     account_name: "Active Trader",
     balance: 0.0,
@@ -172,8 +183,14 @@ async function getAccountDataOrCreate(accountId: string): Promise<AccountData> {
   if (existing) {
     // Ensure all required fields exist (for backward compatibility)
     const defaults = createDefaultTelemetry(accountId);
+    const telemetry = { ...defaults, ...existing.telemetry };
+    const resolvedId = resolveAccountId(telemetry.mt5_id, telemetry.account_id);
+    telemetry.account_id = resolvedId;
+    telemetry.mt5_id = resolvedId;
+    telemetry.owner_name = resolveOwnerName(telemetry.owner_name, telemetry.account_name);
+    telemetry.account_name = cleanString(telemetry.account_name) || telemetry.owner_name;
     return {
-      telemetry: { ...defaults, ...existing.telemetry },
+      telemetry,
       pendingCommands: existing.pendingCommands || [],
       commandIdCounter: existing.commandIdCounter || 0,
       userPin: existing.userPin || "",
@@ -360,8 +377,14 @@ export async function POST(request: NextRequest) {
 
     // 3. Handle Python bot heartbeat with account_id and user_pin (internal token auth)
     if (data.account_id && data.user_pin) {
-      // This is for internal Python bot - use the MT5 account from the data
-      const botAccountId = resolveAccountId(data.mt5_id, data.account_id, data.login) || cleanString(data.account_id);
+      // This is for internal Python bot - use the numeric MT5 account from the data
+      const botAccountId = resolveAccountId(data.mt5_id, data.account_id, data.login, accountId);
+      if (!botAccountId) {
+        return NextResponse.json(
+          { success: false, error: "Valid numeric MT5 account_id required" },
+          { status: 400 }
+        );
+      }
       const account = await getAccountDataOrCreate(botAccountId);
 
       // Verify PIN matches
@@ -374,11 +397,16 @@ export async function POST(request: NextRequest) {
       account.telemetry.mt5_id = botAccountId;
       account.telemetry.user_pin = data.user_pin;
 
-      // Keep Owner/account name populated when telemetry provides it
+      if (cleanString(data.license_key)) {
+        account.telemetry.license_key = cleanString(data.license_key);
+      }
+
+      // Keep Owner/account name populated with the exact MT5 holder name
       const ownerFromPayload = cleanString(data.owner_name) || cleanString(data.account_name) || cleanString(data.user_name);
+      const accountNameFromPayload = cleanString(data.account_name);
       if (ownerFromPayload) {
         account.telemetry.owner_name = ownerFromPayload;
-        account.telemetry.account_name = cleanString(data.account_name) || ownerFromPayload;
+        account.telemetry.account_name = accountNameFromPayload || ownerFromPayload;
       } else if (!cleanString(account.telemetry.owner_name)) {
         account.telemetry.owner_name = "Active Trader";
         account.telemetry.account_name = "Active Trader";
@@ -397,6 +425,10 @@ export async function POST(request: NextRequest) {
 
     // 4. Handle telemetry data from Python bot (including user_updated_symbols)
     const account = await getAccountDataOrCreate(accountId);
+    const existingAccountId = resolveAccountId(account.telemetry.mt5_id, account.telemetry.account_id);
+    const existingOwner = resolveOwnerName(account.telemetry.owner_name, account.telemetry.account_name);
+    const existingAccountName =
+      cleanString(account.telemetry.account_name) || existingOwner;
 
     // Only update active_symbols if user_updated_symbols is true (from phone/web UI)
     // Otherwise keep the current active_symbols (Python bot shouldn't override user selection)
@@ -419,28 +451,27 @@ export async function POST(request: NextRequest) {
       last_scan_summary: data.last_scan_summary || account.telemetry.last_scan_summary
     };
 
-    // Normalize identity so Owner / MT5 ID are never left blank when telemetry arrives
+    // Normalize identity so Owner / MT5 ID are never blank or a license key
     const resolvedAccountId = resolveAccountId(
       data.mt5_id,
       data.account_id,
       data.login,
-      account.telemetry.mt5_id,
-      account.telemetry.account_id,
-      accountId
+      existingAccountId
     );
     const resolvedOwner = resolveOwnerName(
       data.owner_name,
       data.account_name,
       data.user_name,
-      account.telemetry.owner_name,
-      account.telemetry.account_name
+      existingOwner
     );
-    if (resolvedAccountId) {
-      account.telemetry.account_id = resolvedAccountId;
-      account.telemetry.mt5_id = resolvedAccountId;
-    }
+    account.telemetry.account_id = resolvedAccountId;
+    account.telemetry.mt5_id = resolvedAccountId;
     account.telemetry.owner_name = resolvedOwner;
-    account.telemetry.account_name = cleanString(account.telemetry.account_name) || resolvedOwner;
+    account.telemetry.account_name =
+      cleanString(data.account_name) || existingAccountName || resolvedOwner;
+    if (cleanString(data.license_key)) {
+      account.telemetry.license_key = cleanString(data.license_key);
+    }
 
     if (data.equity !== undefined && Number(data.equity) > 0) {
       const timeLabel = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
@@ -508,8 +539,8 @@ export async function GET(request: NextRequest) {
   const rawAccountId = cleanString(account.telemetry.account_id);
   const rawMt5Id = cleanString(account.telemetry.mt5_id);
   const hasTelemetryIdentity =
-    (!isPlaceholderAccountId(rawMt5Id) && rawMt5Id !== accountId) ||
-    (!isPlaceholderAccountId(rawAccountId) && rawAccountId !== accountId);
+    (isNumericMt5Id(rawMt5Id) && rawMt5Id !== accountId) ||
+    (isNumericMt5Id(rawAccountId) && rawAccountId !== accountId);
   const hasTelemetryActivity =
     account.telemetry.balance !== 0 ||
     account.telemetry.equity !== 0 ||
@@ -521,18 +552,20 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ success: false, error: "Not connected" }, { status: 404 });
   }
 
-  // Always expose the connected MT5 account number and owner name
-  const resolvedMt5Id = resolveAccountId(rawMt5Id, rawAccountId, accountId);
+  // Always expose the connected numeric MT5 account number and exact owner name
+  const resolvedMt5Id = resolveAccountId(rawMt5Id, rawAccountId);
   const resolvedOwner = resolveOwnerName(account.telemetry.owner_name, account.telemetry.account_name);
+  const resolvedAccountName =
+    cleanString(account.telemetry.account_name) || resolvedOwner;
 
   const pending = await getPendingCommand(accountId);
 
   return NextResponse.json({
     ...account.telemetry,
-    account_id: resolvedMt5Id || rawAccountId,
-    mt5_id: resolvedMt5Id || rawMt5Id || rawAccountId,
+    account_id: resolvedMt5Id,
+    mt5_id: resolvedMt5Id,
     owner_name: resolvedOwner,
-    account_name: cleanString(account.telemetry.account_name) || resolvedOwner,
+    account_name: resolvedAccountName,
     last_scan_summary: account.telemetry.last_scan_summary,
     pending_command: pending ? { action: pending.action, mode: pending.mode, id: pending.id } : null
   });

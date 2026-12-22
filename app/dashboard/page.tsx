@@ -366,7 +366,7 @@ export default function SubscriberUserDashboard() {
           <div className="min-w-0">
             <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tighter text-balance">Aegis Operations Portal</h1>
             <p className="text-xs sm:text-sm text-slate-400 mt-1 truncate">
-              Owner: <span className="text-cyan-400 font-semibold">{telemetry?.owner_name || telemetry?.account_name || "Active Trader"}</span> • MT5 ID: <span className="font-mono text-slate-300">{telemetry?.mt5_id || telemetry?.account_id || "Connecting..."}</span>
+              Owner: <span className="text-cyan-400 font-semibold">{telemetry?.owner_name || telemetry?.account_name || "Active Trader"}</span> • MT5 ID: <span className="font-mono text-slate-300">{telemetry?.mt5_id || "Not Connected"}</span>
             </p>
             <div className="flex flex-wrap items-center gap-3 mt-4 sm:mt-0">
               <a
