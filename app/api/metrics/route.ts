@@ -43,6 +43,16 @@ interface ScanSummary {
   }>;
 }
 
+interface OpenPosition {
+  ticket: number | string;
+  symbol: string;
+  type: string;
+  volume: number;
+  open_price: number;
+  current_price: number;
+  profit: number;
+}
+
 interface Telemetry {
   account_id: string;
   mt5_id?: string;
@@ -51,8 +61,14 @@ interface Telemetry {
   license_key?: string;
   balance: number;
   equity: number;
+  margin: number;
+  free_margin: number;
+  account_currency: string;
+  currency_symbol: string;
   open_pnl: number;
-  open_positions: number;
+  floating_pnl: number;
+  active_positions: number;
+  open_positions: OpenPosition[] | number;
   win_rate: number;
   profit_factor: number;
   daily_drawdown: number;
@@ -76,6 +92,105 @@ interface Telemetry {
       detail: string;
     }>;
   };
+}
+
+const CURRENCY_SYMBOLS: Record<string, string> = {
+  NGN: "₦",
+  USD: "$",
+  EUR: "€",
+  GBP: "£",
+};
+
+function resolveCurrencySymbol(currency: unknown, symbol?: unknown): string {
+  const providedSymbol = cleanString(symbol);
+  if (providedSymbol) return providedSymbol;
+  const code = cleanString(currency).toUpperCase();
+  if (!code) return "$";
+  return CURRENCY_SYMBOLS[code] || code;
+}
+
+function normalizeOpenPositions(value: unknown): OpenPosition[] {
+  if (!Array.isArray(value)) return [];
+  return value.map((pos: any) => ({
+    ticket: pos?.ticket ?? "",
+    symbol: cleanString(pos?.symbol),
+    type: cleanString(pos?.type || pos?.action).toUpperCase(),
+    volume: Number(pos?.volume ?? 0),
+    open_price: Number(pos?.open_price ?? 0),
+    current_price: Number(pos?.current_price ?? 0),
+    profit: Number(pos?.profit ?? 0),
+  }));
+}
+
+function applyTelemetryMetrics(target: Telemetry, data: any): void {
+  if (data.account_currency !== undefined || data.currency_symbol !== undefined) {
+    const currencyCode = cleanString(data.account_currency).toUpperCase();
+    if (currencyCode) {
+      target.account_currency = currencyCode;
+    }
+    const symbol = cleanString(data.currency_symbol);
+    if (symbol) {
+      target.currency_symbol = symbol;
+    } else if (currencyCode) {
+      target.currency_symbol = resolveCurrencySymbol(currencyCode);
+    }
+  }
+
+  for (const field of ["balance", "equity", "margin", "free_margin"] as const) {
+    if (data[field] !== undefined) {
+      target[field] = Number(data[field]) || 0;
+    }
+  }
+
+  if (Array.isArray(data.open_positions)) {
+    const normalizedPositions = normalizeOpenPositions(data.open_positions);
+    target.open_positions = normalizedPositions;
+    if (data.active_positions === undefined) {
+      target.active_positions = normalizedPositions.length;
+    }
+  } else if (data.open_positions !== undefined) {
+    target.open_positions = Number(data.open_positions) || 0;
+    if (data.active_positions === undefined) {
+      target.active_positions = Number(data.open_positions) || 0;
+    }
+  }
+  if (data.active_positions !== undefined) {
+    target.active_positions = Number(data.active_positions) || 0;
+  }
+
+  const hasOpenPnl = data.open_pnl !== undefined;
+  const hasFloatingPnl = data.floating_pnl !== undefined;
+  if (hasOpenPnl) {
+    target.open_pnl = Number(data.open_pnl) || 0;
+  }
+  if (hasFloatingPnl) {
+    target.floating_pnl = Number(data.floating_pnl) || 0;
+  }
+  if (hasOpenPnl && !hasFloatingPnl) {
+    target.floating_pnl = target.open_pnl;
+  }
+  if (hasFloatingPnl && !hasOpenPnl) {
+    target.open_pnl = target.floating_pnl;
+  }
+
+  if (data.win_rate !== undefined) {
+    target.win_rate = Number(data.win_rate) || 0;
+  }
+  if (data.profit_factor !== undefined) {
+    target.profit_factor = Number(data.profit_factor) || 0;
+  }
+  if (data.is_running !== undefined) {
+    target.is_running = Boolean(data.is_running);
+  }
+  if (data.active_mode !== undefined && cleanString(data.active_mode)) {
+    target.active_mode = cleanString(data.active_mode);
+  }
+  if (data.holiday_alert !== undefined) {
+    target.holiday_alert = cleanString(data.holiday_alert);
+  }
+  if (data.last_scan_summary) {
+    target.last_scan_summary = data.last_scan_summary;
+  }
 }
 
 interface PendingCommand {
@@ -151,8 +266,14 @@ function createDefaultTelemetry(accountId: string): Telemetry {
     account_name: "Active Trader",
     balance: 0.0,
     equity: 0.0,
+    margin: 0.0,
+    free_margin: 0.0,
+    account_currency: "USD",
+    currency_symbol: "$",
     open_pnl: 0.0,
-    open_positions: 0,
+    floating_pnl: 0.0,
+    active_positions: 0,
+    open_positions: [],
     win_rate: 0.0,
     profit_factor: 0.0,
     daily_drawdown: 0.0,
@@ -189,6 +310,14 @@ async function getAccountDataOrCreate(accountId: string): Promise<AccountData> {
     telemetry.mt5_id = resolvedId;
     telemetry.owner_name = resolveOwnerName(telemetry.owner_name, telemetry.account_name);
     telemetry.account_name = cleanString(telemetry.account_name) || telemetry.owner_name;
+    telemetry.account_currency = cleanString(telemetry.account_currency).toUpperCase() || "USD";
+    telemetry.currency_symbol = cleanString(telemetry.currency_symbol) || resolveCurrencySymbol(telemetry.account_currency);
+    if (Array.isArray(telemetry.open_positions)) {
+      telemetry.open_positions = normalizeOpenPositions(telemetry.open_positions);
+      if (!telemetry.active_positions) {
+        telemetry.active_positions = telemetry.open_positions.length;
+      }
+    }
     return {
       telemetry,
       pendingCommands: existing.pendingCommands || [],
@@ -412,6 +541,8 @@ export async function POST(request: NextRequest) {
         account.telemetry.account_name = "Active Trader";
       }
 
+      applyTelemetryMetrics(account.telemetry, data);
+
       // Return any pending command for this account
       const pending = await getPendingCommand(botAccountId);
       await saveAccountData(botAccountId, account);
@@ -450,6 +581,7 @@ export async function POST(request: NextRequest) {
       last_updated: new Date().toISOString(),
       last_scan_summary: data.last_scan_summary || account.telemetry.last_scan_summary
     };
+    applyTelemetryMetrics(account.telemetry, data);
 
     // Normalize identity so Owner / MT5 ID are never blank or a license key
     const resolvedAccountId = resolveAccountId(
@@ -541,11 +673,15 @@ export async function GET(request: NextRequest) {
   const hasTelemetryIdentity =
     (isNumericMt5Id(rawMt5Id) && rawMt5Id !== accountId) ||
     (isNumericMt5Id(rawAccountId) && rawAccountId !== accountId);
+  const telemetryOpenPositionsCount = Array.isArray(account.telemetry.open_positions)
+    ? account.telemetry.open_positions.length
+    : Number(account.telemetry.open_positions) || 0;
   const hasTelemetryActivity =
     account.telemetry.balance !== 0 ||
     account.telemetry.equity !== 0 ||
     account.telemetry.is_running === true ||
-    Number(account.telemetry.open_positions) > 0;
+    Number(account.telemetry.active_positions) > 0 ||
+    telemetryOpenPositionsCount > 0;
 
   // Return 404 only when no live telemetry has arrived yet
   if (!hasTelemetryIdentity && !hasTelemetryActivity) {
@@ -559,6 +695,13 @@ export async function GET(request: NextRequest) {
     cleanString(account.telemetry.account_name) || resolvedOwner;
 
   const pending = await getPendingCommand(accountId);
+  const openPositionsList = Array.isArray(account.telemetry.open_positions)
+    ? account.telemetry.open_positions
+    : [];
+  const activePositionsCount =
+    Number(account.telemetry.active_positions ?? 0) || telemetryOpenPositionsCount;
+  const accountCurrency = cleanString(account.telemetry.account_currency).toUpperCase() || "USD";
+  const currencySymbol = resolveCurrencySymbol(accountCurrency, account.telemetry.currency_symbol);
 
   return NextResponse.json({
     ...account.telemetry,
@@ -566,6 +709,14 @@ export async function GET(request: NextRequest) {
     mt5_id: resolvedMt5Id,
     owner_name: resolvedOwner,
     account_name: resolvedAccountName,
+    account_currency: accountCurrency,
+    currency_symbol: currencySymbol,
+    active_positions: activePositionsCount,
+    open_positions: openPositionsList,
+    open_pnl: Number(account.telemetry.open_pnl ?? 0),
+    floating_pnl: Number(account.telemetry.floating_pnl ?? account.telemetry.open_pnl ?? 0),
+    win_rate: Number(account.telemetry.win_rate ?? 0),
+    profit_factor: Number(account.telemetry.profit_factor ?? 0),
     last_scan_summary: account.telemetry.last_scan_summary,
     pending_command: pending ? { action: pending.action, mode: pending.mode, id: pending.id } : null
   });

@@ -308,6 +308,35 @@ export default function SubscriberUserDashboard() {
   const availableList: string[] = telemetry?.available_symbols || DEFAULT_FOREX_METALS;
   const isRunning = Boolean(telemetry?.is_running);
   const activeMode = telemetry?.active_mode || "SCALP";
+  const openPositions: Array<{
+    ticket: number | string;
+    symbol: string;
+    type: string;
+    volume: number;
+    open_price: number;
+    current_price: number;
+    profit: number;
+  }> = Array.isArray(telemetry?.open_positions) ? telemetry.open_positions : [];
+  const activePositions = Number(telemetry?.active_positions ?? openPositions.length ?? 0);
+  const openPnl = Number(telemetry?.open_pnl ?? 0);
+  const floatingPnl = Number(telemetry?.floating_pnl ?? openPnl ?? 0);
+  const winRate = Number(telemetry?.win_rate ?? 0);
+  const profitFactor = Number(telemetry?.profit_factor ?? 0);
+  const accountCurrency = String(telemetry?.account_currency || "USD").trim().toUpperCase() || "USD";
+  const currencySymbol = String(
+    telemetry?.currency_symbol ||
+    (accountCurrency === "NGN" ? "₦" :
+      accountCurrency === "EUR" ? "€" :
+      accountCurrency === "GBP" ? "£" :
+      accountCurrency === "USD" ? "$" : accountCurrency)
+  );
+  const formatMoney = (value: number) => {
+    const amount = Number(value || 0);
+    return `${amount < 0 ? "-" : ""}${currencySymbol}${Math.abs(amount).toLocaleString("en-US", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    })}`;
+  };
 
   return (
     <main className="min-h-screen bg-[var(--bg-base)] text-slate-100 p-4 sm:p-6 md:p-12 relative overflow-hidden">
@@ -469,6 +498,57 @@ export default function SubscriberUserDashboard() {
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           <div className="lg:col-span-2 space-y-6">
             <DashboardCards telemetry={telemetry} />
+            <div className="p-4 sm:p-5 rounded-2xl border border-slate-800 hover:border-cyan-500/30 bg-[var(--bg-elevated)] backdrop-blur-md space-y-4 transition-all duration-150 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)]">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-bold uppercase tracking-wider text-slate-300">
+                  Live Open Positions ({activePositions})
+                </h3>
+                <div className="flex flex-wrap items-center gap-3 text-xs text-slate-400">
+                  <span>
+                    Floating P&amp;L: <span className={floatingPnl >= 0 ? "text-emerald-400 font-bold" : "text-rose-400 font-bold"}>
+                      {floatingPnl >= 0 ? "+" : ""}{formatMoney(floatingPnl)}
+                    </span>
+                  </span>
+                  <span>Win Rate: <span className="text-slate-200 font-semibold">{winRate.toFixed(1)}%</span></span>
+                  <span>Profit Factor: <span className="text-slate-200 font-semibold">{profitFactor.toFixed(2)}</span></span>
+                  <span>Currency: <span className="text-slate-200 font-semibold">{accountCurrency} ({currencySymbol})</span></span>
+                </div>
+              </div>
+              {openPositions.length === 0 ? (
+                <p className="text-xs text-slate-500 py-3">No open positions</p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs text-left">
+                    <thead className="text-slate-500 uppercase">
+                      <tr>
+                        <th className="py-2 pr-3">Ticket</th>
+                        <th className="py-2 pr-3">Symbol</th>
+                        <th className="py-2 pr-3">Side</th>
+                        <th className="py-2 pr-3">Volume</th>
+                        <th className="py-2 pr-3">Open</th>
+                        <th className="py-2 pr-3">Current</th>
+                        <th className="py-2">Profit</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {openPositions.map((pos, index) => (
+                        <tr key={`${pos.ticket}-${index}`} className="border-t border-slate-900">
+                          <td className="py-2 pr-3 font-mono text-slate-400">{pos.ticket}</td>
+                          <td className="py-2 pr-3 font-bold text-slate-200">{pos.symbol}</td>
+                          <td className={`py-2 pr-3 font-bold ${pos.type === "BUY" ? "text-emerald-400" : "text-rose-400"}`}>{pos.type}</td>
+                          <td className="py-2 pr-3 text-slate-300">{Number(pos.volume).toFixed(2)}</td>
+                          <td className="py-2 pr-3 font-mono text-slate-300">{Number(pos.open_price).toFixed(5)}</td>
+                          <td className="py-2 pr-3 font-mono text-slate-300">{Number(pos.current_price).toFixed(5)}</td>
+                          <td className={`py-2 font-mono font-bold ${Number(pos.profit) >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
+                            {Number(pos.profit) >= 0 ? "+" : ""}{formatMoney(Number(pos.profit))}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
             <EquityCurve data={chartData} />
             <SignalFeed initialSignals={signals} />
           </div>
