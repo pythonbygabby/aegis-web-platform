@@ -45,7 +45,9 @@ interface ScanSummary {
 
 interface Telemetry {
   account_id: string;
+  mt5_id?: string;
   owner_name: string;
+  account_name?: string;
   balance: number;
   equity: number;
   open_pnl: number;
@@ -90,11 +92,52 @@ interface AccountData {
   userPin: string;
 }
 
+// Account identity normalization helpers
+const ACCOUNT_ID_PLACEHOLDERS = new Set([
+  "",
+  "not connected",
+  "waiting for mt5...",
+  "connecting...",
+  "default",
+  "unknown",
+  "n/a",
+  "null",
+  "undefined",
+]);
+
+function cleanString(value: unknown): string {
+  if (value === null || value === undefined) return "";
+  return String(value).trim();
+}
+
+function isPlaceholderAccountId(value: unknown): boolean {
+  return ACCOUNT_ID_PLACEHOLDERS.has(cleanString(value).toLowerCase());
+}
+
+function resolveAccountId(...candidates: unknown[]): string {
+  for (const candidate of candidates) {
+    if (!isPlaceholderAccountId(candidate)) {
+      return cleanString(candidate);
+    }
+  }
+  return "";
+}
+
+function resolveOwnerName(...candidates: unknown[]): string {
+  for (const candidate of candidates) {
+    const value = cleanString(candidate);
+    if (value) return value;
+  }
+  return "Active Trader";
+}
+
 // Default telemetry structure
 function createDefaultTelemetry(accountId: string): Telemetry {
   return {
     account_id: accountId,
+    mt5_id: accountId,
     owner_name: "Active Trader",
+    account_name: "Active Trader",
     balance: 0.0,
     equity: 0.0,
     open_pnl: 0.0,
@@ -317,8 +360,8 @@ export async function POST(request: NextRequest) {
 
     // 3. Handle Python bot heartbeat with account_id and user_pin (internal token auth)
     if (data.account_id && data.user_pin) {
-      // This is for internal Python bot - use the account_id from the data
-      const botAccountId = data.account_id;
+      // This is for internal Python bot - use the MT5 account from the data
+      const botAccountId = resolveAccountId(data.mt5_id, data.account_id, data.login) || cleanString(data.account_id);
       const account = await getAccountDataOrCreate(botAccountId);
 
       // Verify PIN matches
@@ -327,8 +370,19 @@ export async function POST(request: NextRequest) {
       }
 
       account.userPin = data.user_pin;
-      account.telemetry.account_id = data.account_id;
+      account.telemetry.account_id = botAccountId;
+      account.telemetry.mt5_id = botAccountId;
       account.telemetry.user_pin = data.user_pin;
+
+      // Keep Owner/account name populated when telemetry provides it
+      const ownerFromPayload = cleanString(data.owner_name) || cleanString(data.account_name) || cleanString(data.user_name);
+      if (ownerFromPayload) {
+        account.telemetry.owner_name = ownerFromPayload;
+        account.telemetry.account_name = cleanString(data.account_name) || ownerFromPayload;
+      } else if (!cleanString(account.telemetry.owner_name)) {
+        account.telemetry.owner_name = "Active Trader";
+        account.telemetry.account_name = "Active Trader";
+      }
 
       // Return any pending command for this account
       const pending = await getPendingCommand(botAccountId);
@@ -364,6 +418,29 @@ export async function POST(request: NextRequest) {
       last_updated: new Date().toISOString(),
       last_scan_summary: data.last_scan_summary || account.telemetry.last_scan_summary
     };
+
+    // Normalize identity so Owner / MT5 ID are never left blank when telemetry arrives
+    const resolvedAccountId = resolveAccountId(
+      data.mt5_id,
+      data.account_id,
+      data.login,
+      account.telemetry.mt5_id,
+      account.telemetry.account_id,
+      accountId
+    );
+    const resolvedOwner = resolveOwnerName(
+      data.owner_name,
+      data.account_name,
+      data.user_name,
+      account.telemetry.owner_name,
+      account.telemetry.account_name
+    );
+    if (resolvedAccountId) {
+      account.telemetry.account_id = resolvedAccountId;
+      account.telemetry.mt5_id = resolvedAccountId;
+    }
+    account.telemetry.owner_name = resolvedOwner;
+    account.telemetry.account_name = cleanString(account.telemetry.account_name) || resolvedOwner;
 
     if (data.equity !== undefined && Number(data.equity) > 0) {
       const timeLabel = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
@@ -428,15 +505,34 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ success: false, error: "PIN mismatch" }, { status: 401 });
   }
 
-  // Return 404 if not yet connected (no MT5 data yet)
-  if (account.telemetry.account_id === "Waiting for MT5..." || account.telemetry.balance === 0) {
+  const rawAccountId = cleanString(account.telemetry.account_id);
+  const rawMt5Id = cleanString(account.telemetry.mt5_id);
+  const hasTelemetryIdentity =
+    (!isPlaceholderAccountId(rawMt5Id) && rawMt5Id !== accountId) ||
+    (!isPlaceholderAccountId(rawAccountId) && rawAccountId !== accountId);
+  const hasTelemetryActivity =
+    account.telemetry.balance !== 0 ||
+    account.telemetry.equity !== 0 ||
+    account.telemetry.is_running === true ||
+    Number(account.telemetry.open_positions) > 0;
+
+  // Return 404 only when no live telemetry has arrived yet
+  if (!hasTelemetryIdentity && !hasTelemetryActivity) {
     return NextResponse.json({ success: false, error: "Not connected" }, { status: 404 });
   }
+
+  // Always expose the connected MT5 account number and owner name
+  const resolvedMt5Id = resolveAccountId(rawMt5Id, rawAccountId, accountId);
+  const resolvedOwner = resolveOwnerName(account.telemetry.owner_name, account.telemetry.account_name);
 
   const pending = await getPendingCommand(accountId);
 
   return NextResponse.json({
     ...account.telemetry,
+    account_id: resolvedMt5Id || rawAccountId,
+    mt5_id: resolvedMt5Id || rawMt5Id || rawAccountId,
+    owner_name: resolvedOwner,
+    account_name: cleanString(account.telemetry.account_name) || resolvedOwner,
     last_scan_summary: account.telemetry.last_scan_summary,
     pending_command: pending ? { action: pending.action, mode: pending.mode, id: pending.id } : null
   });
