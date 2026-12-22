@@ -7,7 +7,7 @@ import {
 } from '@/lib/licenses';
 import { checkRateLimit, createRateLimitHeaders, getRateLimitIdentifier, RATE_LIMIT_CONFIGS } from '@/lib/rate-limit';
 
-const DEFAULT_SELECTED = ["EURUSD", "GBPUSD", "USDJPY", "XAUUSD"];
+const DEFAULT_SELECTED = ["EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD"];
 
 const ALL_SYMBOLS = [
   "EURUSD", "GBPUSD", "USDJPY", "XAUUSD",
