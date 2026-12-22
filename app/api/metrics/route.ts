@@ -354,7 +354,26 @@ interface PendingCommand {
 
 async function getPendingCommand(accountId: string): Promise<PendingCommand | null> {
   const account = await getAccountDataOrCreate(accountId);
+  const now = Date.now();
+  let changed = false;
+  for (const command of account.pendingCommands) {
+    if (!command.acknowledged && now - Number(command.createdAt || 0) > 60000) {
+      command.acknowledged = true;
+      changed = true;
+    }
+  }
+  if (changed) {
+    await saveAccountData(accountId, account);
+  }
   return account.pendingCommands.find(c => !c.acknowledged) || null;
+}
+
+function acknowledgeStopCommands(account: AccountData): void {
+  for (const command of account.pendingCommands) {
+    if (!command.acknowledged && command.action === "STOP") {
+      command.acknowledged = true;
+    }
+  }
 }
 
 async function addCommand(accountId: string, action: "START" | "STOP" | "SET_MODE", mode?: string): Promise<PendingCommand> {
@@ -492,7 +511,8 @@ export async function POST(request: NextRequest) {
         pending_command: {
           action: data.remote_command.action,
           mode: data.remote_command.mode,
-          id: command.id
+          id: command.id,
+          createdAt: command.createdAt
         }
       });
     }
@@ -541,16 +561,20 @@ export async function POST(request: NextRequest) {
         account.telemetry.account_name = "Active Trader";
       }
 
+      const wasRunning = account.telemetry.is_running === true;
       applyTelemetryMetrics(account.telemetry, data);
+      if (data.clear_pending_commands === true || (data.is_running === true && !wasRunning)) {
+        acknowledgeStopCommands(account);
+      }
 
-      // Return any pending command for this account
-      const pending = await getPendingCommand(botAccountId);
+      // Persist the ack/clear before reading any pending command for this account
       await saveAccountData(botAccountId, account);
+      const pending = await getPendingCommand(botAccountId);
 
       return NextResponse.json({
         success: true,
         active_symbols: account.telemetry.active_symbols,
-        pending_command: pending ? { action: pending.action, mode: pending.mode, id: pending.id } : null
+        pending_command: pending ? { action: pending.action, mode: pending.mode, id: pending.id, createdAt: pending.createdAt } : null
       });
     }
 
@@ -572,6 +596,8 @@ export async function POST(request: NextRequest) {
       account.telemetry.available_symbols = data.available_symbols;
     }
 
+    const wasRunning = account.telemetry.is_running === true;
+
     // Merge telemetry data
     account.telemetry = {
       ...account.telemetry,
@@ -582,6 +608,9 @@ export async function POST(request: NextRequest) {
       last_scan_summary: data.last_scan_summary || account.telemetry.last_scan_summary
     };
     applyTelemetryMetrics(account.telemetry, data);
+    if (data.clear_pending_commands === true || (data.is_running === true && !wasRunning)) {
+      acknowledgeStopCommands(account);
+    }
 
     // Normalize identity so Owner / MT5 ID are never blank or a license key
     const resolvedAccountId = resolveAccountId(
@@ -613,15 +642,14 @@ export async function POST(request: NextRequest) {
       ].slice(-200);
     }
 
-    // Return current pending command for the Python bot to poll
-    const pending = await getPendingCommand(accountId);
-
+    // Persist the ack/clear before reading any pending command for this account
     await saveAccountData(accountId, account);
+    const pending = await getPendingCommand(accountId);
 
     return NextResponse.json({
       success: true,
       active_symbols: account.telemetry.active_symbols,
-      pending_command: pending ? { action: pending.action, mode: pending.mode, id: pending.id } : null
+      pending_command: pending ? { action: pending.action, mode: pending.mode, id: pending.id, createdAt: pending.createdAt } : null
     });
   } catch (err: any) {
     return NextResponse.json({ success: false, error: err.message }, { status: 400 });
@@ -718,6 +746,6 @@ export async function GET(request: NextRequest) {
     win_rate: Number(account.telemetry.win_rate ?? 0),
     profit_factor: Number(account.telemetry.profit_factor ?? 0),
     last_scan_summary: account.telemetry.last_scan_summary,
-    pending_command: pending ? { action: pending.action, mode: pending.mode, id: pending.id } : null
+    pending_command: pending ? { action: pending.action, mode: pending.mode, id: pending.id, createdAt: pending.createdAt } : null
   });
 }
